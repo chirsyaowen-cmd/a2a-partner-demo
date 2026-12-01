@@ -1,6 +1,7 @@
 import asyncio
 import tempfile
 import unittest
+from unittest.mock import patch
 from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import uuid4
@@ -35,6 +36,9 @@ async def send(client, invite_id):
 
 
 class InvitationReplyTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.enterContext(patch("reception.propose", return_value={"action":"handoff", "text":"已收到邀约。"}))
+
     async def test_both_answers_survive_restart_and_resend(self):
         for answer, expected in (("接受", TaskState.TASK_STATE_COMPLETED), ("拒绝", TaskState.TASK_STATE_REJECTED)):
             with self.subTest(answer=answer), tempfile.TemporaryDirectory() as directory:
