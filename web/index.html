@@ -19,4 +19,17 @@
 </section>
 <section class="mailbox panel"><div class="tabs" role="group" aria-label="切换信箱"><button id="received" aria-pressed="true">我收到的 <b>0</b></button><button id="sent" aria-pressed="false">我发出的 <b>0</b></button><button class="reload" id="reload" aria-label="重新读取本机信箱" title="重新读取本机信箱">↻</button></div><div id="list"></div></section>
 </div><p id="notice" role="status" aria-live="polite"></p>
-</main></body></html>
+</main>
+<dialog id="conversation"><form id="conversation-form">
+<h2 id="dialog-title">追问</h2><p id="dialog-question"></p>
+<label for="words" id="words-label">问题</label>
+<textarea id="words" required maxlength="2000"></textarea>
+<label id="opt-in"><input type="checkbox" id="remember"> 记住这条答复，允许我的 Agent 以后按下面的范围转述</label>
+<fieldset id="memory-fields" hidden><legend>确认要记住的内容</legend>
+<label>主题<input id="memory-topic" maxlength="200"></label>
+<label>下次允许 Agent 说的话<textarea id="memory-fact" maxlength="2000"></textarea></label>
+<label>适用范围<select id="memory-scope"><option value="project">仅本项目（当前邀约）</option><option value="general">我今后的合作邀约</option></select></label>
+<label>失效日期（北京时间，当天零点起停用）<input type="date" id="expiry"></label>
+<label><input type="checkbox" id="permanent"> 长期有效</label></fieldset>
+<p id="dialog-notice" role="status"></p><div class="controls"><button type="button" class="action" id="close-dialog">取消</button><button class="primary" id="send-words">发送</button></div>
+</form></dialog></body></html>

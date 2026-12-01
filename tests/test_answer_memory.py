@@ -1,0 +1,106 @@
+import tempfile
+import unittest
+from contextlib import AsyncExitStack
+from datetime import date
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+import httpx
+
+import clarifications as qa
+from partner_web import Instance, workspace
+
+
+class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.stack = AsyncExitStack()
+        self.addAsyncCleanup(self.stack.aclose)
+        root = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
+        self.recipient = root / "b"
+        self.day = date(2026, 12, 2)
+        self.stack.enter_context(patch.object(qa, "today", side_effect=lambda: self.day))
+        self.stack.enter_context(patch.object(qa, "model_json", return_value={}))
+        apps = {}
+        for name, other, path in (("a","b",root/"a"), ("b","a",self.recipient)):
+            cfg = Instance(name,other,"https://"+name,"https://"+other,path)
+            apps[name] = workspace(cfg,8765)
+            await self.stack.enter_async_context(apps[name].router.lifespan_context(apps[name]))
+        async def dispatch(req):
+            return await httpx.ASGITransport(app=apps[req.url.host]).handle_async_request(req)
+        transport = httpx.MockTransport(dispatch)
+        original = httpx.AsyncClient
+        self.client = await self.stack.enter_async_context(original(transport=transport,headers={"X-Workspace-Action":"1"}))
+        self.stack.enter_context(patch("invitation_demo.httpx.AsyncClient",
+            side_effect=lambda **kwargs: original(transport=transport,**kwargs)))
+
+    async def post(self, side, op, **data):
+        res = await self.client.post(f"https://{side}/workspace/{op}",json=data)
+        self.assertEqual(res.status_code,200,res.text)
+        return res.json()
+
+    async def invite(self):
+        key = str(uuid4())
+        await self.post("a","send",id=key,body="周末一起调板吗？")
+        page = (await self.client.get("https://a/workspace")).json()
+        return key,next(row["task"] for row in page["sent"] if row["id"] == key)
+
+    async def ask(self, key, qid=None):
+        qid = qid or str(uuid4())
+        await self.post("a","ask",id=key,qid=qid,question="每周能投入几天？")
+        page = (await self.client.get("https://a/workspace")).json()
+        row = next(r for r in page["sent"] if r["id"] == key)
+        self.assertEqual(row["state"],"等待答复")
+        return next(q for q in row["questions"] if q["id"] == qid)
+
+    async def test_consent_owner_handoff_scope_and_expiry(self):
+        key, task = await self.invite()
+        first = await self.ask(key)
+        self.assertEqual(first["author"],"handoff")
+        self.assertEqual(await self.ask(key, first["id"]),first)
+        self.assertEqual(len(qa.thread(self.recipient,task)),1)
+        msg = "这个项目，这两个月每周只能投入一天。"
+        fields = dict(id=task,qid=first["id"],answer=msg)
+        draft = (await self.post("b","prepare-memory",**fields))["draft"]
+        self.assertEqual((draft["scope"],draft["expires_on"]),("project","2027-02-02"))
+        bad = await self.client.post("https://b/workspace/answer",json={**fields,"memory":{**draft,"scope":"general"}})
+        self.assertEqual(bad.status_code,400)
+        await self.post("b","answer",**fields,memory=draft)
+        await self.post("b","answer",**fields,memory=draft)
+        await self.post("a","refresh",id=key)
+        page = (await self.client.get("https://a/workspace")).json()
+        answer = page["sent"][0]["questions"][0]
+        self.assertEqual((answer["answer"], answer["author"]),(msg,"owner"))
+        self.assertNotIn("consent",answer)
+        self.day = date(2027,2,1)
+        with patch.object(qa,"choose_memory",side_effect=lambda q,m: m[0]["id"] if m else None):
+            reused = await self.ask(key)
+            self.assertEqual(reused["author"],"agent")
+            other,_ = await self.invite()
+            self.assertEqual((await self.ask(other))["author"],"handoff")
+            self.day = date(2027,2,2)
+            self.assertEqual((await self.ask(key))["author"],"handoff")
+        self.assertEqual(qa.thread(self.recipient,task)[0]["answer"],msg)
+
+    def test_end_of_month_counts_calendar_months(self):
+        self.assertEqual(qa.explicit_limits("这两个月每周一天", date(2026,12,31))[1], date(2027,2,28))
+        self.assertEqual(qa.explicit_limits("未来十二个月", date(2026,12,2))[1], date(2027,12,2))
+
+    async def test_opt_out_and_expiry_while_model_is_thinking(self):
+        key,task = await self.invite()
+        q = await self.ask(key)
+        await self.post("b","answer",id=task,qid=q["id"],answer="每周一天")
+        with qa.database(self.recipient) as db:
+            self.assertEqual(qa.eligible(db,task,self.day),[])
+        second = await self.ask(key)
+        await self.post("b","answer",id=task,qid=second["id"],answer="每周一天",
+            memory=dict(topic="合作时间",fact="每周一天",scope="general",expires_on="2026-12-03"))
+        other,_ = await self.invite()
+        with patch.object(qa,"choose_memory",side_effect=lambda q,m: m[0]["id"]):
+            self.assertEqual((await self.ask(other))["author"],"agent")
+        def midnight(q, candidates):
+            self.assertEqual(len(candidates),1)
+            self.day = date(2026,12,3)
+            return candidates[0]["id"]
+        with patch.object(qa,"choose_memory",side_effect=midnight):
+            self.assertEqual((await self.ask(other))["author"],"handoff")

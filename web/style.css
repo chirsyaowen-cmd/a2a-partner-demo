@@ -355,3 +355,28 @@ button:disabled {
   }
 
 }
+.clarification {
+  border-top: 1px dashed var(--line);
+  margin-top: 16px;
+  padding-top: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.clarification p { margin: 6px 0 10px; }
+dialog {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper);
+  color: var(--ink);
+  width: min(480px, 90vw);
+  max-height: 90vh;
+  padding: 26px;
+}
+dialog::backdrop { background: #19352c66; }
+dialog label { display: block; margin-top: 10px; }
+dialog input:not([type=checkbox]), dialog select {
+  width: 100%; padding: 7px; border: 1px solid var(--line); border-radius: 6px; font: inherit;
+}
+dialog textarea { min-height: 68px; }
+dialog fieldset { border: 1px solid var(--line); margin: 12px 0; }
+dialog .controls { justify-content: flex-end; }

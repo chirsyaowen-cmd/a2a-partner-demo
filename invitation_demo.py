@@ -22,12 +22,13 @@ from a2a.types import (
     AgentCapabilities, AgentCard, AgentInterface, AgentSkill, GetTaskRequest, ListTasksRequest,
     Role, SendMessageRequest, TaskState, TaskStatus,
 )
-from a2a.utils.errors import InvalidParamsError, TaskNotCancelableError
+from a2a.utils.errors import InvalidParamsError, TaskNotCancelableError, TaskNotFoundError
 from google.protobuf.json_format import MessageToDict
 from sqlalchemy import URL, create_engine, select, update
 from sqlalchemy.ext.asyncio import create_async_engine
 from starlette.applications import Starlette
 
+import clarifications
 from memory_demo import LABELS, ROOT, preferences
 
 SKILL = "receive-partner-invitation"
@@ -92,14 +93,31 @@ class CandidateAgent(AgentExecutor):
 class InvitationHandler(DefaultRequestHandler):
     """本机单进程收件箱。一个邀约号对应一个 A2A 上下文和一条任务。"""
 
-    def __init__(self, **kwargs):
+    def __init__(self, data, **kwargs):
         super().__init__(**kwargs)
+        self.data = data
         self.receive_lock = asyncio.Lock()
+
+    async def on_get_task(self, params, context):
+        task = await super().on_get_task(params, context)
+        task.metadata.update({"clarifications": clarifications.thread(self.data, task.id)})
+        return task
 
     async def on_message_send(self, params, context):
         message = params.message
         if message.task_id:
-            raise InvalidParamsError(message="此收件箱只接收新邀约或原邀约重发")
+            task = await self.task_store.get(message.task_id, context)
+            if task is None:
+                raise TaskNotFoundError()
+            if (message.context_id != task.context_id or message.role != Role.ROLE_USER
+                    or dict(message.metadata).get("kind") != "question"):
+                raise InvalidParamsError(message="请在原邀约下提交澄清问题。")
+            try:
+                await asyncio.to_thread(clarifications.record_question, self.data, task.id,
+                                        message.message_id, get_message_text(message))
+            except ValueError as exc:
+                raise InvalidParamsError(message=str(exc)) from exc
+            return await self.on_get_task(GetTaskRequest(id=task.id), context)
         message.context_id = message.context_id or message.message_id
         async with self.receive_lock:
             page = await self.task_store.list(
@@ -119,6 +137,7 @@ class InvitationHandler(DefaultRequestHandler):
 def candidate_app(data, port, *, name="小林", public_url=None):
     public_url = (public_url or f"http://127.0.0.1:{port}").rstrip("/")
     data.mkdir(parents=True, exist_ok=True)
+    clarifications.initialize(data)
     engine = create_async_engine(URL.create(
         "sqlite+aiosqlite", database=str(data / "inbox.sqlite")))
     store = DatabaseTaskStore(engine)
@@ -132,7 +151,7 @@ def candidate_app(data, port, *, name="小林", public_url=None):
         )],
     )
     handler = InvitationHandler(
-        agent_executor=CandidateAgent(), task_store=store, agent_card=card)
+        data=data, agent_executor=CandidateAgent(), task_store=store, agent_card=card)
 
     @asynccontextmanager
     async def lifespan(app):
