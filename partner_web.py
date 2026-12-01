@@ -22,6 +22,7 @@ from google.protobuf.json_format import MessageToDict
 
 import clarifications
 import reception
+import chat_history
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import FileResponse, JSONResponse, PlainTextResponse
 from starlette.routing import Route
@@ -70,6 +71,11 @@ def workspace(config, port):
             kind TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', PRIMARY KEY(invite,id)
         )""")
 
+        db.execute("""CREATE TABLE IF NOT EXISTS sent_chat (
+            invite TEXT NOT NULL, seq INTEGER NOT NULL, event TEXT NOT NULL, speaker TEXT NOT NULL,
+            text TEXT NOT NULL, at TEXT, PRIMARY KEY(invite,seq)
+        )""")
+
     async def check_access(request, call_next):
         path = request.url.path
         if path == "/a2a":
@@ -106,7 +112,8 @@ def workspace(config, port):
                                       person=dict(msg.metadata).get("sender", config.peer_name),
                                       state=STATUS_TEXT.get(task.status.state, "处理中"),
                                       questions=clarifications.thread(config.data, task.id, owner_view=True),
-                                      reception=reception.turns(config.data, task.id)))
+                                      reception=reception.turns(config.data, task.id),
+                                      messages=chat_history.messages(config.data, task.id)))
             if not page.next_page_token:
                 break
             query.page_token = page.next_page_token
@@ -120,6 +127,8 @@ def workspace(config, port):
                     "SELECT id,question,answer,author FROM sent_questions WHERE invite=? ORDER BY rowid", (item["id"],))]
                 item["reception"] = [dict(r) for r in db.execute(
                     "SELECT id,body,kind,text,reply_to FROM sent_turns WHERE invite=? ORDER BY rowid", (item["id"],))]
+                item["messages"] = [dict(r) for r in db.execute(
+                    "SELECT seq,event,speaker,text,at FROM sent_chat WHERE invite=? ORDER BY seq", (item["id"],))]
         saved = {}
         pref_path = config.data / "preferences.sqlite"
         if pref_path.is_file():
@@ -135,6 +144,11 @@ def workspace(config, port):
             if not isinstance(payload, dict):
                 raise ValueError("请求格式有误。")
             key = str(UUID(str(payload.get("id", ""))))
+            if op == "say":
+                msg_id = str(UUID(str(payload.get("qid", ""))))
+                await asyncio.to_thread(chat_history.owner_message, config.data, key, msg_id,
+                                        clarifications.clean(payload.get("body")))
+                return JSONResponse({"message":"已发送"})
             if op in ("answer", "prepare-memory"):
                 qid = str(UUID(str(payload.get("qid",""))))
                 answer = clarifications.clean(payload.get("answer"))
@@ -209,6 +223,9 @@ def workspace(config, port):
             with closing(sqlite3.connect(outbox)) as db, db:
                 db.execute("""UPDATE sent SET task_id=?, state=? WHERE id=? AND (state IS NULL OR state=?)""",
                            (task.id, task.status.state, key, WAITING))
+                for m in metadata.get("messages", []):
+                    db.execute("INSERT OR IGNORE INTO sent_chat VALUES(?,?,?,?,?,?)",
+                               (key,int(m["seq"]),m["event"],m["speaker"],m["text"],m.get("at")))
                 for turn in turns:
                     db.execute("""INSERT INTO sent_turns(invite,id,body,kind,text) VALUES(?,?,?,?,?)
                         ON CONFLICT(invite,id) DO UPDATE SET kind=excluded.kind, text=excluded.text

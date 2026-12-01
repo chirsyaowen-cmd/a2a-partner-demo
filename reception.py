@@ -2,6 +2,7 @@
 from uuid import UUID
 
 import clarifications as qa
+import chat_history
 
 
 def initialize(data):
@@ -49,6 +50,8 @@ def receive(data, task, turn_id, body, name, reply_to=None):
         if not history or history[-1]["id"] != reply_to or history[-1]["kind"] != "ask":
             raise ValueError("请刷新后回复最新的 Agent 问题。")
     with qa.database(data) as db:
+        if turn_id != "opening" and not chat_history.begin_input(db,task,"turn:"+turn_id+":input",body):
+            return
         candidates = qa.eligible(db, task, qa.today())
     # 历史代答只作为已发生的事件；可再次引用的个人事实只从当前有效授权里取。
     context = [dict(row, text="（此前已按当时授权答复）") if row["kind"] == "quote" else row
@@ -78,3 +81,4 @@ def receive(data, task, turn_id, body, name, reply_to=None):
         db.execute("""INSERT INTO reception_turns(task,id,body,kind,text) VALUES(?,?,?,?,?)
             ON CONFLICT(task,id) DO UPDATE SET kind=excluded.kind,text=excluded.text
             WHERE reception_turns.kind='unavailable'""", (task,turn_id,body,kind,text.strip()))
+        chat_history.turn(db, task, turn_id, body, kind, text.strip())

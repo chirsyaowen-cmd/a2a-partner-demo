@@ -31,6 +31,7 @@ from starlette.applications import Starlette
 
 import clarifications
 import reception
+import chat_history
 from memory_demo import LABELS, ROOT, preferences
 
 SKILL = "receive-partner-invitation"
@@ -104,7 +105,8 @@ class InvitationHandler(DefaultRequestHandler):
 
     async def on_get_task(self, params, context):
         task = await super().on_get_task(params, context)
-        task.metadata.update({"clarifications": clarifications.thread(self.data, task.id),
+        task.metadata.update({"messages": chat_history.messages(self.data, task.id),
+                              "clarifications": clarifications.thread(self.data, task.id),
                               "reception": reception.turns(self.data, task.id)})
         return task
 
@@ -156,6 +158,7 @@ def candidate_app(data, port, *, name="小林", public_url=None):
     data.mkdir(parents=True, exist_ok=True)
     clarifications.initialize(data)
     reception.initialize(data)
+    chat_history.initialize(data)
     engine = create_async_engine(URL.create(
         "sqlite+aiosqlite", database=str(data / "inbox.sqlite")))
     store = DatabaseTaskStore(engine)

@@ -112,6 +112,25 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(new["task"],old["task"])
         self.assertEqual([(t["id"],t["kind"]) for t in new["reception"]],[("opening","ask")])
 
+    async def test_group_chat_keeps_person_agent_and_owner_messages_in_order(self):
+        key, task = await self.invite()
+        q = await self.ask(key)
+        msg = dict(id=task, qid=str(uuid4()), body="你好，我是本人。")
+        await self.post("b", "say", **msg)
+        await self.post("b", "say", **msg)
+        await self.post("b", "answer", id=task, qid=q["id"], answer="周末一天")
+        await self.post("a", "refresh", id=key)
+        a = (await self.client.get("https://a/workspace")).json()["sent"][0]["messages"]
+        b = (await self.client.get("https://b/workspace")).json()["inbox"][0]["messages"]
+        self.assertEqual(a,b)
+        self.assertEqual([(r["speaker"], r["text"]) for r in b[-4:]], [
+            ("sender","每周能投入几天？"), ("agent","这个问题需要本人确认，我已帮你转达。"),
+            ("owner","你好，我是本人。"), ("owner","周末一天")])
+        self.assertTrue(all("consent" not in r for r in a))
+        await self.post("b","reply",id=task,choice="拒绝")
+        fail = await self.client.post("https://b/workspace/say",json={**msg,"qid":str(uuid4())})
+        self.assertEqual(fail.status_code,400)
+
     def test_end_of_month_counts_calendar_months(self):
         self.assertEqual(qa.explicit_limits("这两个月每周一天", date(2026,12,31))[1], date(2027,2,28))
         self.assertEqual(qa.explicit_limits("未来十二个月", date(2026,12,2))[1], date(2027,12,2))

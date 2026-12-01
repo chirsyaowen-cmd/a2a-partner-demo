@@ -1,251 +1,345 @@
 const el = id => document.getElementById(id);
-let tab = "inbox";
-let snapshot;
-let draftId;
-let loadSequence = 0;
-function node(tag, text, className) {
+let snapshot, selected, filter = "all", busy = false, sequence = 0;
+let sending = null, syncInFlight = false, feedSignature = "";
+const drafts = new Map();
+
+function node(tag, text = "", className = "") {
   const item = document.createElement(tag);
   item.textContent = text;
-  item.className = className || "";
+  item.className = className;
   return item;
+}
+function button(text, action, style = "quiet") {
+  const btn = node("button", text, style);
+  btn.type = "button";
+  btn.onclick = action;
+  return btn;
 }
 function notice(text, error = false) {
   el("notice").textContent = text;
   el("notice").classList.toggle("error", error);
 }
+function allRooms() {
+  return ["sent","inbox"].flatMap(side => snapshot[side].map(row =>
+    ({...row, side, key: side + "/" + row.id})));
+}
+function active() { return allRooms().find(row => row.key === selected); }
+function draft() {
+  if (!drafts.has(selected)) drafts.set(selected, {text:"", id:crypto.randomUUID(), mode:null});
+  return drafts.get(selected);
+}
+function selectRoom(key) {
+  selected = key;
+  localStorage.setItem("invitation-room", key);
+  el("sidebar").classList.remove("open");
+  el("body").value = draft().text;
+  el("save-inline").checked = false;
+  notice("");
+  render();
+}
+function initials(name) { return Array.from(name || "我").slice(-1).join(""); }
+function avatar(name, role) {
+  const a = node("span", role === "agent" ? "AI" : initials(name), "avatar " + role);
+  a.setAttribute("aria-hidden","true");
+  return a;
+}
 async function load() {
-  const sequence = ++loadSequence;
-  const res = await fetch("/workspace", {cache:"no-store"});
-  if (!res.ok) throw Error("暂时无法读取工作台。");
-  const latest = await res.json();
-  if (sequence !== loadSequence) return;
+  const token = ++sequence;
+  const response = await fetch("/workspace", {cache:"no-store"});
+  if (!response.ok) throw Error("无法读取工作台，请刷新重试。");
+  const latest = await response.json();
+  if (token !== sequence) return;
   snapshot = latest;
+  if (selected === undefined) {
+    const rooms = allRooms();
+    const saved = localStorage.getItem("invitation-room");
+    selected = rooms.some(r => r.key === saved) ? saved :
+      (rooms.find(r => r.state === "等待答复") || rooms[0])?.key || "new";
+  }
   document.title = snapshot.name + " · 合伙人来信";
   el("owner").textContent = snapshot.name + "的工作台";
-  el("peer").textContent = snapshot.peer;
-  el("use").hidden = !snapshot.conditions;
   render();
+}
+function renderRooms() {
+  const list = el("rooms");
+  list.replaceChildren();
+  const rooms = allRooms().filter(r => filter === "all" || filter === r.side);
+  for (const btn of document.querySelectorAll("[data-filter]"))
+    btn.setAttribute("aria-pressed", String(btn.dataset.filter === filter));
+  for (const room of rooms) {
+    const item = button("", () => selectRoom(room.key), "room");
+    item.setAttribute("aria-current", String(room.key === selected));
+    const info = node("span","","room-info");
+    const heading = node("span","","room-name");
+    heading.append(node("strong",room.person), node("small",room.side === "sent" ? "我发出" : "我收到"));
+    info.append(heading,node("span",room.body,"preview"));
+    item.append(avatar(room.person,room.side === "sent" ? "self" : "person"),info);
+    list.append(item);
+  }
+  if (!rooms.length) list.append(node("p","暂无会话","side-empty"));
+}
+function legacyEvents(room) {
+  // 旧版发件缓存缺少统一的时间线，首次同步前也能阅读原有记录。
+  const events = [];
+  const add = (speaker,text,event) => events.push({speaker,text,event});
+  for (const t of room.reception || []) {
+    if (t.id !== "opening") add("sender",t.body,"turn:"+t.id+":input");
+    add(["ask","quote","handoff"].includes(t.kind) ? "agent" : "system",
+      t.text || "正在确认送达…","turn:"+t.id+":reply");
+  }
+  for (const q of room.questions || []) {
+    add("sender",q.question,"question:"+q.id);
+    if (q.author === "owner" || q.author === "agent")
+      add(q.author === "owner" ? "owner" : "agent",q.answer,"answer:"+q.id);
+    else if (q.author === "handoff") add("agent","这个问题需要本人确认，我已帮你转达。","handoff:"+q.id);
+  }
+  return events;
+}
+function bubble(feed, name, role, text, mine, at) {
+  const group = node("div","","message " + (mine ? "mine " : "") + role);
+  const content = node("div","","content");
+  const by = node("div","","byline");
+  by.append(node("strong",name),node("span",role === "agent" ? "AI 代理人" : "真人","badge " + role));
+  if (at) by.append(node("time",new Date(at).toLocaleTimeString("zh-CN",{hour:"2-digit", minute:"2-digit"})));
+  content.append(by,node("div",text,"bubble"));
+  group.append(avatar(name,role),content);
+  feed.append(group);
+}
+function drawFeed(room, sender, owner) {
+  const feed = el("feed");
+  const events = room ? (room.messages?.length ? [...room.messages] : legacyEvents(room)) : [];
+  if (room?.messages?.length) {
+    for (const q of room.questions || []) {
+      if (["failed","unconfirmed"].includes(q.author) && !events.some(e => e.event === "question:"+q.id))
+        events.push({speaker:"sender",text:q.question},{speaker:"system",text:q.author === "failed" ? "问题未送达" : "问题送达待确认"});
+    }
+    for (const t of room.reception || []) {
+      if (["failed","unconfirmed"].includes(t.kind) && !events.some(e => e.event === "turn:"+t.id+":input"))
+        events.push({speaker:"sender",text:t.body},{speaker:"system",text:t.text || "消息送达待确认"});
+    }
+  }
+  const pending = sending?.room === selected ? sending : null;
+  const signature = JSON.stringify([selected,events,room?.state,room?.body,pending]);
+  if (signature === feedSignature) return;
+  const switching = feed.dataset.room !== selected;
+  const stick = switching || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 90;
+  feedSignature = signature;
+  feed.dataset.room = selected;
+  feed.replaceChildren();
+  if (room) {
+    bubble(feed,sender,"human",room.body,room.side === "sent");
+    for (const e of events) {
+      if (e.speaker === "system") { feed.append(node("div",e.text,"system")); continue; }
+      const isAI = e.speaker === "agent";
+      const name = e.speaker === "sender" ? sender : owner;
+      const mine = !isAI && (e.speaker === "sender" ? room.side === "sent" : room.side === "inbox");
+      bubble(feed,isAI ? owner + "的代理人" : name,isAI ? "agent" : "human",e.text,mine,e.at);
+      if (room.side === "inbox" && e.event?.startsWith("answer:")) {
+        const memory = room.questions.find(q => "answer:"+q.id === e.event)?.memory;
+        if (memory) feed.append(node("div","仅自己可见 · 授权记忆："+memory.fact+"（"+
+          (memory.scope === "project" ? "仅本项目" : "通用")+"，"+(memory.expires_on ? memory.expires_on+" 起停用" : "长期有效")+"）","system"));
+      }
+    }
+    if (["已接受","已拒绝"].includes(room.state))
+      feed.append(node("div",owner+"（真人）"+room.state+"邀约","system"));
+  } else if (!pending) {
+    const empty = node("div","","empty");
+    empty.append(avatar(snapshot.peer,"person"),node("h3","向"+snapshot.peer+"发起邀约"),
+      node("p","从第一条消息开始这段对话。"));
+    feed.append(empty);
+  }
+  if (pending) {
+    bubble(feed,snapshot.name,"human",pending.text,true);
+    feed.append(node("div",pending.status,"system"));
+  }
+  if (stick || pending) feed.scrollTop = feed.scrollHeight;
+}
+function route(row) {
+  if (!row) return {op:"send", label:"新邀约"};
+  const custom = draft().mode;
+  if (row.side === "inbox") {
+    const waiting = (row.questions || []).filter(q=>q.author === "handoff");
+    const q = waiting.find(q=>q.id === custom) || waiting[0];
+    if (q && (custom !== "note" || row.state !== "等待答复")) return {op:"answer",qid:q.id,label:"回复："+q.question};
+    return row.state === "等待答复" ? {op:"say",label:"以"+snapshot.name+"本人身份发言"} : null;
+  }
+  if (!row.task || row.state !== "等待答复") return null;
+  const last = row.reception?.at(-1);
+  if (last?.kind === "ask" && custom !== "ask")
+    return {op:"chat",reply_to:last.id,label:"回复"+row.person+"的 AI 代理人"};
+  return {op:"ask",label:"向"+row.person+"提问"};
 }
 function render() {
   if (!snapshot) return;
-  el("received").setAttribute("aria-pressed", String(tab === "inbox"));
-  el("sent").setAttribute("aria-pressed", String(tab === "sent"));
-  el("received").querySelector("b").textContent = snapshot.inbox.length;
-  el("sent").querySelector("b").textContent = snapshot.sent.length;
-  const list = el("list");
-  list.replaceChildren();
-  if (!snapshot[tab].length) {
-    const empty = node("div", "", "empty");
-    empty.append(node("i","✉"), node("p", tab === "inbox" ? "还没有收到合作邀约" : "你还没有发出合作邀约"));
-    list.append(empty);
+  renderRooms();
+  const row = active();
+  const owner = row?.side === "inbox" ? snapshot.name : row?.person || snapshot.peer;
+  const sender = row?.side === "inbox" ? row.person : snapshot.name;
+  el("room-title").textContent = row ? row.body : "新邀约";
+  el("room-state").hidden = !row;
+  el("room-state").textContent = row?.state || "";
+  el("members").textContent = sender+"（真人） · "+owner+"（真人） · "+owner+"的 AI 代理人";
+  drawFeed(row, sender, owner);
+  const tools = el("tools");
+  tools.replaceChildren();
+  const add = (label, op, payload, style) => tools.append(button(label,
+    () => runAction(op,{id:row.id,...payload}),style));
+  if (row?.side === "inbox" && row.state === "等待答复") {
+    add("接受邀约","reply",{choice:"接受"},"accent");
+    add("拒绝邀约","reply",{choice:"拒绝"});
   }
-  for (const row of snapshot[tab]) {
-    const letter = node("article", "", "letter");
-    const header = node("div", "", "rowhead");
-    header.append(node("strong",(tab === "inbox" ? "来自 " : "发给 ") + row.person), node("span",row.state,"state"));
-    const controls = node("div","","controls");
-    const add = (label, op, choice) => {
-      const btn = node("button",label,"action" + (choice === "接受" ? " accept" : ""));
-      btn.onclick = () => act(op,{id:row.id,choice},btn);
-      controls.append(btn);
-    };
-    if (tab === "inbox" && row.state === "等待答复") {
-      add("接受","reply","接受"); add("拒绝","reply","拒绝");
-    } else if (tab === "sent" && row.task && (row.state === "等待答复" || row.questions?.length)) {
-      if (row.state === "等待答复") {
-        const ask = node("button", "追问", "action");
-        ask.onclick = () => openConversation(row);
-        controls.append(ask);
-      }
-      add("查看答复","refresh");
-    } else if (tab === "sent" && !row.task) {
-      add("重新投递","retry");
-    }
-    letter.append(header,node("p",row.body,"msg"),controls);
-    const turns = row.reception || [];
-    const owner = tab === "inbox" ? snapshot.name : row.person;
-    for (const [index, t] of turns.entries()) {
-      const section = node("section", "", "clarification");
-      if (t.id !== "opening") section.append(node("p", (tab === "sent" ? "我" : row.person) + "：" + t.body));
-      const hasModelReply = ["ask", "quote", "handoff"].includes(t.kind);
-      section.append(node("strong", hasModelReply ? owner + "的 Agent" : "送达状态"),
-                     node("p", t.text || "正在确认消息是否送达。"));
-      if (tab === "sent" && row.state === "等待答复" && index === turns.length-1) {
-        if (t.kind === "ask") {
-          const btn = node("button", "回复 Agent", "action");
-          btn.onclick = () => openConversation(row, null, t);
-          section.append(btn);
-        } else if (["unavailable","unconfirmed"].includes(t.kind)) {
-          const btn = node("button", "重试模型回复", "action");
-          btn.onclick = () => t.id === "opening" ? act("opening",{id:row.id},btn) :
-            act("chat",{id:row.id,qid:t.id,question:t.body,reply_to:t.reply_to},btn);
-          section.append(btn);
-        }
-      }
-      letter.append(section);
-    }
-    if (!turns.length && tab === "sent" && row.task && row.state === "等待答复") {
-      const btn = node("button", "获取 Agent 回复", "action");
-      btn.onclick = () => act("opening",{id:row.id},btn);
-      letter.append(btn);
-    }
-    if (!turns.length && tab === "sent" && row.task && row.state !== "等待答复" && !row.questions?.length) {
-      letter.append(node("p", "这封邀约已结束，没有首条模型回复记录。", "clarification"));
-    }
-    for (const q of row.questions || []) {
-      const section = node("section", "", "clarification");
-      const owner = tab === "inbox" ? snapshot.name : row.person;
-      section.append(node("strong", "问 · " + q.question));
-      if (q.author === "unconfirmed") {
-        section.append(node("p", "正在确认问题是否送达。"));
-        const retry = node("button", "重试此问题", "action");
-        retry.onclick = () => act("ask", {id:row.id, qid:q.id, question:q.question}, retry);
-        section.append(retry);
-      } else if (q.author === "failed") {
-        section.append(node("p", "对方未接收此问题。请查看最新邀约状态。"));
-      } else if (q.author === "handoff") {
-        section.append(node("p", tab === "sent" ? owner + "的 Agent：这个我得问问" + owner + "，已经转给本人了。" : "Agent 已转给你，等待你本人回答。"));
-        if (tab === "inbox") {
-          const answer = node("button", "回答问题", "action");
-          answer.onclick = () => openConversation(row, q);
-          section.append(answer);
-        }
-      } else {
-        section.append(node("p", (q.author === "owner" ? owner + "本人" : owner + "的 Agent（获准转述）") + "：" + q.answer));
-      }
-      if (tab === "inbox" && q.memory) {
-        const scope = q.memory.scope === "project" ? "仅本项目" : "通用于我的邀约";
-        const expiry = q.memory.expires_on ? q.memory.expires_on + " 起停用" : "长期有效";
-        section.append(node("small", "本次授权记忆：" + q.memory.fact + "（" + scope + "，" + expiry + "）"));
-      }
-      letter.append(section);
-    }
-    list.append(letter);
+  if (row?.side === "sent" && !row.task) add("重新投递","retry");
+  if (row?.side === "sent" && row.task && row.state === "等待答复") {
+    const last = row.reception?.at(-1);
+    if (!last) add("获取代理人回复","opening");
+    else if (["unavailable","unconfirmed"].includes(last.kind))
+      add("重试代理人回复",last.id === "opening" ? "opening" : "chat",
+        {qid:last.id,question:last.body,reply_to:last.reply_to});
+    if (last?.kind === "ask")
+      tools.append(button(draft().mode === "ask" ? "回复代理人" : "另问一件事",() => {
+        draft().mode = draft().mode === "ask" ? null : "ask"; render(); el("body").focus();
+      }));
   }
+  for (const q of row?.questions || []) {
+    if (q.author === "unconfirmed" && row.side === "sent") add("重试："+q.question,"ask",{qid:q.id,question:q.question});
+    if (q.author === "handoff" && row.side === "inbox" && row.questions.filter(x=>x.author==="handoff").length>1)
+      tools.append(button("回复："+q.question,()=>{ draft().mode=q.id; render(); }));
+  }
+  if (row?.side === "inbox" && row.state === "等待答复" && row.questions?.some(q=>q.author==="handoff"))
+    tools.append(button(draft().mode === "note" ? "回答待答问题" : "单独发言", () => {
+      draft().mode = draft().mode === "note" ? null : "note"; render(); el("body").focus();
+    }));
+  if (!row && snapshot.conditions) tools.append(button("使用已保存条件",()=>{
+    el("body").value="你好，我正在找合伙人。我的条件是"+snapshot.conditions+"。愿意聊聊吗？";
+    el("body").oninput();
+  }));
+  const target = route(row);
+  el("target").textContent = target?.label || (row?.task || row?.side === "inbox" ? "本次邀约已结束" : "等待投递");
+  el("body").disabled = busy || !target;
+  el("submit").disabled = busy || !target;
+  if (el("save-inline").dataset.question !== (target?.qid || "")) {
+    el("save-inline").checked = false;
+    el("save-inline").dataset.question = target?.qid || "";
+  }
+  el("opt-inline").hidden = target?.op !== "answer";
+  el("form").classList.toggle("closed",!target);
+  for (const b of tools.querySelectorAll("button")) b.disabled=busy;
 }
-async function act(op, payload, btn) {
-  btn.disabled = true;
-  if (op === "send") el("body").readOnly = true;
+async function post(op,payload) {
+  const res = await fetch("/workspace/"+op,{method:"POST",headers:{"Content-Type":"application/json","X-Workspace-Action":"1"},body:JSON.stringify(payload)});
+  const data = await res.json();
+  if (!res.ok) throw Error(data.error || "操作未完成，请重试。");
+  return data;
+}
+async function runAction(op,payload, displayText="") {
+  if (busy) return false;
+  const origin = selected;
+  const originalDraft = draft();
+  busy = true;
+  if (displayText) sending={room:origin,text:displayText,status:["send","chat","ask"].includes(op) ? "正在联系对方的 AI 代理人…" : "发送中…"};
+  render();
+  let ok = false;
   try {
-    if (["send","chat","opening","retry"].includes(op)) notice("正在等待对方 Agent 回复…");
-    const res = await fetch("/workspace/"+op,{method:"POST", headers:{"Content-Type":"application/json","X-Workspace-Action":"1"},body:JSON.stringify(payload)});
-    const data = await res.json();
-    if (op === "send" && (res.ok || res.status === 502)) tab = "sent";
-    if (!res.ok) throw Error(data.error || "操作失败，请重试。");
-    if (op === "send") { el("body").value=""; draftId=null; count(); }
-    notice(data.message);
-    return true;
-  } catch (e) { notice(e.message, true); return false; }
-  finally {
-    try { await load(); } catch (e) { notice(e.message,true); }
-    btn.disabled = false;
-    if (op === "send") el("body").readOnly = false;
+    await post(op,payload);
+    ok = true;
+    if (displayText) drafts.delete(origin);
+    if (op === "send" && selected === origin) {
+      selected = "sent/"+payload.id; filter = "all"; localStorage.setItem("invitation-room",selected);
+    }
+    if (displayText && (selected === origin || selected === "sent/"+payload.id)) el("body").value="";
+    el("save-inline").checked=false;
+    notice("");
+  } catch (error) {
+    notice(error.message,true);
+    if (selected === origin) drafts.set(origin,originalDraft);
+  } finally {
+    busy = false; sending = null;
+    try { await load(); } catch (e) { notice(e.message,true); render(); }
   }
+  return ok;
 }
-function count() { el("length").textContent = el("body").value.length+" / 2000"; }
-el("body").oninput = () => { draftId=null; count(); };
-el("use").onclick = () => {
-  el("body").value = "你好，我正在找合伙人。我的条件是"+snapshot.conditions+"。愿意聊聊吗？";
-  el("body").oninput();
+async function sync(manual = false) {
+  if (busy || syncInFlight || document.hidden) return;
+  syncInFlight = true;
+  try {
+    const row = snapshot && active();
+    if (row?.side === "sent" && row.task && (manual || row.state === "等待答复" || row.questions?.some(q=>q.author==="handoff")))
+      await post("refresh",{id:row.id});
+    await load();
+  } catch (e) { if (manual) notice(e.message,true); }
+  finally { syncInFlight = false; }
+}
+el("new").onclick = () => { selectRoom("new"); el("body").focus(); };
+el("show-list").onclick = () => el("sidebar").classList.toggle("open");
+el("reload").onclick = () => sync(true);
+for (const b of document.querySelectorAll("[data-filter]")) b.onclick=()=>{
+  filter=b.dataset.filter; renderRooms();
 };
+el("body").oninput = () => {draft().text=el("body").value; draft().id=crypto.randomUUID();};
 el("form").onsubmit = event => {
   event.preventDefault();
-  if (!el("body").value.trim()) { el("body").focus(); return; }
-  draftId ||= crypto.randomUUID();
-  act("send",{id:draftId,body:el("body").value.trim()},el("submit"));
-};
-el("received").onclick = () => {tab="inbox"; load().catch(e=>notice(e.message,true));};
-el("sent").onclick = () => {tab="sent"; load().catch(e=>notice(e.message,true));};
-el("reload").onclick = () => load().catch(e=>notice(e.message,true));
-load().catch(e=>notice(e.message,true));
-
-document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) load().catch(e => notice(e.message, true));
-});
-
-let conversation;
-let draftSequence = 0;
-function openConversation(row, question = null, turn = null) {
-  draftSequence++;
-  conversation = {id:row.id, qid:question?.id || crypto.randomUUID(), answering:!!question, replyTo:turn?.id};
-  el("conversation-form").reset();
-  el("dialog-title").textContent = question ? "回答问题" : turn ? "回复 Agent" : "追问对方";
-  el("dialog-question").textContent = question?.question || turn?.text || "这条问题会随原邀约一起送达。";
-  el("words-label").textContent = question || turn ? "我的回复" : "想问什么？";
-  el("opt-in").hidden = !question;
-  el("memory-fields").hidden = true;
-  el("dialog-notice").textContent = "";
-  el("send-words").disabled = false;
-  el("conversation").showModal();
-  el("words").focus();
-}
-el("close-dialog").onclick = () => el("conversation").close();
-el("conversation").onclose = () => { draftSequence++; };
-el("words").oninput = () => {
-  if (el("remember").checked) {
-    draftSequence++;
-    el("remember").checked = false;
-    el("memory-fields").hidden = true;
-    el("send-words").disabled = false;
-    el("dialog-notice").textContent = "答复已修改，如需记住请重新勾选。";
-  }
-};
-el("remember").onchange = async () => {
-  const seq = ++draftSequence;
-  el("memory-fields").hidden = true;
-  el("send-words").disabled = false;
-  el("dialog-notice").textContent = "";
-  if (!el("remember").checked) return;
-  const answer = el("words").value.trim();
-  if (!answer) {
-    el("remember").checked = false;
-    el("dialog-notice").textContent = "请先填写你的答复。";
+  const text=el("body").value.trim();
+  const row=active(), target=route(row);
+  if (!text || !target || busy) return;
+  if (target.op === "answer" && el("save-inline").checked) {
+    openMemoryDialog(row, target.qid, text);
     return;
   }
-  el("send-words").disabled = true;
-  el("dialog-notice").textContent = "正在整理记忆草稿…";
-  try {
-    const res = await fetch("/workspace/prepare-memory", {method:"POST", headers:{"Content-Type":"application/json","X-Workspace-Action":"1"},body:JSON.stringify({...conversation, answer})});
-    const data = await res.json();
-    if (seq !== draftSequence) return;
-    if (!res.ok) throw Error(data.error || "草稿读取失败");
-    const d = data.draft;
-    el("memory-topic").value = d.topic;
-    el("memory-fact").value = d.fact;
-    el("memory-scope").value = d.scope;
-    el("memory-scope").disabled = d.project_only;
-    el("expiry").max = d.latest_expiry;
-    el("expiry").value = d.expires_on;
-    el("permanent").disabled = Boolean(d.latest_expiry);
-    el("permanent").checked = false;
-    el("expiry").disabled = false;
-    el("memory-fields").hidden = false;
-    el("dialog-notice").textContent = "请核对能转述的内容、范围和期限。";
-  } catch (e) {
-    if (seq !== draftSequence) return;
-    el("remember").checked = false;
-    el("dialog-notice").textContent = e.message;
-  } finally {
-    if (seq === draftSequence) el("send-words").disabled = false;
+  const payload={id:row?.id || draft().id, body:text};
+  if (target.op === "answer") Object.assign(payload,{qid:target.qid,answer:text});
+  if (target.op === "say" || target.op === "ask" || target.op === "chat")
+    Object.assign(payload,{qid:draft().id,question:text,reply_to:target.reply_to});
+  runAction(target.op,payload,text);
+};
+el("body").onkeydown = event => {
+  if (event.key==="Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+    event.preventDefault(); el("form").requestSubmit();
   }
 };
-el("permanent").onchange = () => { el("expiry").disabled = el("permanent").checked; };
-el("conversation-form").onsubmit = async event => {
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)sync();});
+load().catch(e=>notice(e.message,true));
+setInterval(()=>sync(),5000);
+
+let memoryRequest = 0;
+let memoryReply;
+async function openMemoryDialog(row,qid,answer) {
+  const request = ++memoryRequest;
+  memoryReply = {id:row.id,qid,answer};
+  el("conversation-form").reset();
+  el("dialog-question").textContent="本人原话："+answer;
+  el("memory-fields").hidden=true;
+  el("send-words").disabled=true;
+  el("dialog-notice").textContent="正在整理记忆草稿…";
+  el("conversation").showModal();
+  try {
+    const {draft:d} = await post("prepare-memory",memoryReply);
+    if (request !== memoryRequest) return;
+    el("memory-topic").value=d.topic;
+    el("memory-fact").value=d.fact;
+    el("memory-scope").value=d.scope;
+    el("memory-scope").disabled=d.project_only;
+    el("expiry").max=d.latest_expiry;
+    el("expiry").value=d.expires_on;
+    el("permanent").disabled=Boolean(d.latest_expiry);
+    el("expiry").disabled=false;
+    el("memory-fields").hidden=false;
+    el("dialog-notice").textContent="请核对可转述内容、范围和失效日期。";
+    el("send-words").disabled=false;
+  } catch(e) { if (request === memoryRequest) el("dialog-notice").textContent=e.message; }
+}
+el("close-dialog").onclick=()=>el("conversation").close();
+el("conversation").onclose=()=>{memoryRequest++;};
+el("permanent").onchange=()=>{el("expiry").disabled=el("permanent").checked;};
+el("conversation-form").onsubmit=async event=>{
   event.preventDefault();
-  const words = el("words").value.trim();
-  if (!words) return;
-  const {id, qid, answering, replyTo} = conversation;
-  const payload = answering ? {id, qid, answer:words} : {id, qid, question:words, reply_to:replyTo};
-  if (answering && el("remember").checked) {
-    const permanent = el("permanent").checked;
-    payload.memory = {topic:el("memory-topic").value.trim(),fact:el("memory-fact").value.trim(),scope:el("memory-scope").value,
-      expires_on:permanent ? "" : el("expiry").value,no_expiry:permanent};
-    if (!payload.memory.fact || !payload.memory.topic || (!permanent && !payload.memory.expires_on)) {
-      el("dialog-notice").textContent = "请补齐主题、可转述内容和有效期限。";
-      return;
-    }
+  const permanent=el("permanent").checked;
+  const memory={topic:el("memory-topic").value.trim(),fact:el("memory-fact").value.trim(),
+    scope:el("memory-scope").value,expires_on:permanent ? "" : el("expiry").value,no_expiry:permanent};
+  if (!memory.topic || !memory.fact || (!permanent && !memory.expires_on)) {
+    el("dialog-notice").textContent="请填写主题、可转述内容和期限。";return;
   }
-  const ok = await act(answering ? "answer" : replyTo ? "chat" : "ask", payload, el("send-words"));
-  if (ok) el("conversation").close();
-  else el("dialog-notice").textContent = el("notice").textContent;
+  el("send-words").disabled=true;
+  if (await runAction("answer",{...memoryReply,memory},memoryReply.answer)) el("conversation").close();
+  else el("dialog-notice").textContent=el("notice").textContent;
+  el("send-words").disabled=false;
 };

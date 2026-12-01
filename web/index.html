@@ -6,30 +6,24 @@
 <script src="/assets/workspace.js" defer></script>
 </head>
 <body>
-<header><div class="bar"><div class="brand"><i class="mailmark" aria-hidden="true"></i>合伙人来信</div><span class="owner"><i></i><span id="owner">我的工作台</span></span></div></header>
-<main>
-<h1>邀约工作台</h1>
-<div class="grid">
-<section class="compose panel">
-<div class="stripe"></div>
-<div class="address"><div><span class="label">收件人</span><h2 id="peer">对方</h2></div><div class="stamp" aria-hidden="true">✉</div></div>
-<form id="form"><div class="field"><label for="body">合作邀约</label><button type="button" id="use" class="text" hidden>使用已保存条件</button></div>
-<textarea id="body" maxlength="2000" placeholder="介绍你的项目，说说你想和对方一起做什么…" required></textarea>
-<div class="composefoot"><span id="length">0 / 2000</span><button class="primary" id="submit">发送邀约 <span aria-hidden="true">↗</span></button></div></form>
-</section>
-<section class="mailbox panel"><div class="tabs" role="group" aria-label="切换信箱"><button id="received" aria-pressed="true">我收到的 <b>0</b></button><button id="sent" aria-pressed="false">我发出的 <b>0</b></button><button class="reload" id="reload" aria-label="重新读取本机信箱" title="重新读取本机信箱">↻</button></div><div id="list"></div></section>
-</div><p id="notice" role="status" aria-live="polite"></p>
-</main>
+<header class="top"><div class="top-inner"><a class="brand" href="/"><i class="brandmark" aria-hidden="true"></i>合伙人来信</a><div class="identity"><i aria-hidden="true"></i><span id="owner">我的工作台</span></div></div></header>
+<main class="workspace">
+<aside class="sidebar" id="sidebar"><div class="side-head"><h1>邀约会话</h1><button id="new" class="solid">＋ 新邀约</button></div>
+<div class="filters" role="group" aria-label="筛选会话"><button data-filter="all" aria-pressed="true">全部</button><button data-filter="inbox">收到的</button><button data-filter="sent">发出的</button></div>
+<nav id="rooms" aria-label="邀约会话列表"></nav></aside>
+<section class="chat" aria-label="当前群聊">
+<div class="chat-head"><div class="room-heading"><button class="mobile-list" id="show-list" aria-label="选择会话">☰</button><div><div class="title-line"><h2 id="room-title">邀约群聊</h2><span class="status" id="room-state" hidden></span></div><div id="members" class="members"></div></div></div><button class="quiet" id="reload" title="同步最新消息">刷新</button></div>
+<div class="feed" id="feed" role="log" aria-label="聊天消息"></div>
+<div class="composer"><div id="tools" class="tools"></div>
+<form id="form"><label id="target" for="body">消息</label><textarea id="body" maxlength="2000" rows="2" placeholder="输入消息…" required></textarea><label id="opt-inline" hidden><input type="checkbox" id="save-inline"> 记住这条答复，允许以后转述</label><div class="form-foot"><span id="notice" role="status" aria-live="polite"></span><button id="submit" class="solid">发送 ↗</button></div></form></div>
+</section></main>
 <dialog id="conversation"><form id="conversation-form">
-<h2 id="dialog-title">追问</h2><p id="dialog-question"></p>
-<label for="words" id="words-label">问题</label>
-<textarea id="words" required maxlength="2000"></textarea>
-<label id="opt-in"><input type="checkbox" id="remember"> 记住这条答复，允许我的 Agent 以后按下面的范围转述</label>
-<fieldset id="memory-fields" hidden><legend>确认要记住的内容</legend>
+<h2 id="dialog-title">确认授权记忆</h2><p id="dialog-question"></p>
+<fieldset id="memory-fields"><legend>允许以后转述的内容</legend>
 <label>主题<input id="memory-topic" maxlength="200"></label>
 <label>下次允许 Agent 说的话<textarea id="memory-fact" maxlength="2000"></textarea></label>
 <label>适用范围<select id="memory-scope"><option value="project">仅本项目（当前邀约）</option><option value="general">我今后的合作邀约</option></select></label>
 <label>失效日期（北京时间，当天零点起停用）<input type="date" id="expiry"></label>
 <label><input type="checkbox" id="permanent"> 长期有效</label></fieldset>
-<p id="dialog-notice" role="status"></p><div class="controls"><button type="button" class="action" id="close-dialog">取消</button><button class="primary" id="send-words">发送</button></div>
+<p id="dialog-notice" role="status"></p><div class="controls"><button type="button" class="action" id="close-dialog">取消</button><button class="solid" id="send-words">发送并记住</button></div>
 </form></dialog></body></html>

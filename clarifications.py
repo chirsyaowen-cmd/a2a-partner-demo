@@ -1,4 +1,5 @@
 """本人的澄清答复与获准复用的答复。同一邀约中的历史消息始终保留。"""
+import chat_history
 import calendar
 import json
 import logging
@@ -165,6 +166,8 @@ def record_question(data, task, question_id, question):
             if old["question"] != question:
                 raise ValueError("相同消息编号不能替换问题。")
             return
+        if not chat_history.begin_input(db,task,"question:"+question_id,question):
+            raise ValueError("只可在待决定的邀约下发起新问题。")
         candidates = eligible(db, task, today())
     selected = choose_memory(question, candidates)
     with database(data) as db:
@@ -184,6 +187,7 @@ def record_question(data, task, question_id, question):
             raise ValueError("只可在待决定的邀约下发起新问题。")
         db.execute("INSERT INTO questions(task,id,question,answer,author) VALUES(?,?,?,?,?)",
                    (task,question_id,question,fact,"agent" if fact else "handoff"))
+        chat_history.question(db, task, question_id, question, fact)
 
 
 def save_answer(data, task, question_id, answer, memory=None):
@@ -218,3 +222,4 @@ def save_answer(data, task, question_id, answer, memory=None):
                 (str(uuid4()),project,topic,row["question"],fact,expiry.isoformat() if expiry else None))
         db.execute("UPDATE questions SET answer=?, author='owner', consent=? WHERE task=? AND id=?",
                    (answer, consent, task, question_id))
+        chat_history.append(db, task, "answer:" + question_id, "owner", answer)
