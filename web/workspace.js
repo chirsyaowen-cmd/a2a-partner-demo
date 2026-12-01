@@ -62,6 +62,36 @@ function render() {
       add("重新投递","retry");
     }
     letter.append(header,node("p",row.body,"msg"),controls);
+    const turns = row.reception || [];
+    const owner = tab === "inbox" ? snapshot.name : row.person;
+    for (const [index, t] of turns.entries()) {
+      const section = node("section", "", "clarification");
+      if (t.id !== "opening") section.append(node("p", (tab === "sent" ? "我" : row.person) + "：" + t.body));
+      const hasModelReply = ["ask", "quote", "handoff"].includes(t.kind);
+      section.append(node("strong", hasModelReply ? owner + "的 Agent" : "送达状态"),
+                     node("p", t.text || "正在确认消息是否送达。"));
+      if (tab === "sent" && row.state === "等待答复" && index === turns.length-1) {
+        if (t.kind === "ask") {
+          const btn = node("button", "回复 Agent", "action");
+          btn.onclick = () => openConversation(row, null, t);
+          section.append(btn);
+        } else if (["unavailable","unconfirmed"].includes(t.kind)) {
+          const btn = node("button", "重试模型回复", "action");
+          btn.onclick = () => t.id === "opening" ? act("opening",{id:row.id},btn) :
+            act("chat",{id:row.id,qid:t.id,question:t.body,reply_to:t.reply_to},btn);
+          section.append(btn);
+        }
+      }
+      letter.append(section);
+    }
+    if (!turns.length && tab === "sent" && row.task && row.state === "等待答复") {
+      const btn = node("button", "获取 Agent 回复", "action");
+      btn.onclick = () => act("opening",{id:row.id},btn);
+      letter.append(btn);
+    }
+    if (!turns.length && tab === "sent" && row.task && row.state !== "等待答复" && !row.questions?.length) {
+      letter.append(node("p", "这封邀约已结束，没有首条模型回复记录。", "clarification"));
+    }
     for (const q of row.questions || []) {
       const section = node("section", "", "clarification");
       const owner = tab === "inbox" ? snapshot.name : row.person;
@@ -97,6 +127,7 @@ async function act(op, payload, btn) {
   btn.disabled = true;
   if (op === "send") el("body").readOnly = true;
   try {
+    if (["send","chat","opening","retry"].includes(op)) notice("正在等待对方 Agent 回复…");
     const res = await fetch("/workspace/"+op,{method:"POST", headers:{"Content-Type":"application/json","X-Workspace-Action":"1"},body:JSON.stringify(payload)});
     const data = await res.json();
     if (op === "send" && (res.ok || res.status === 502)) tab = "sent";
@@ -134,13 +165,13 @@ document.addEventListener("visibilitychange", () => {
 
 let conversation;
 let draftSequence = 0;
-function openConversation(row, question = null) {
+function openConversation(row, question = null, turn = null) {
   draftSequence++;
-  conversation = {id:row.id, qid:question?.id || crypto.randomUUID(), answering:!!question};
+  conversation = {id:row.id, qid:question?.id || crypto.randomUUID(), answering:!!question, replyTo:turn?.id};
   el("conversation-form").reset();
-  el("dialog-title").textContent = question ? "回答问题" : "追问对方";
-  el("dialog-question").textContent = question?.question || "这条问题会随原邀约一起送达。";
-  el("words-label").textContent = question ? "我的原话" : "想问什么？";
+  el("dialog-title").textContent = question ? "回答问题" : turn ? "回复 Agent" : "追问对方";
+  el("dialog-question").textContent = question?.question || turn?.text || "这条问题会随原邀约一起送达。";
+  el("words-label").textContent = question || turn ? "我的回复" : "想问什么？";
   el("opt-in").hidden = !question;
   el("memory-fields").hidden = true;
   el("dialog-notice").textContent = "";
@@ -203,8 +234,8 @@ el("conversation-form").onsubmit = async event => {
   event.preventDefault();
   const words = el("words").value.trim();
   if (!words) return;
-  const {id, qid, answering} = conversation;
-  const payload = answering ? {id, qid, answer:words} : {id, qid, question:words};
+  const {id, qid, answering, replyTo} = conversation;
+  const payload = answering ? {id, qid, answer:words} : {id, qid, question:words, reply_to:replyTo};
   if (answering && el("remember").checked) {
     const permanent = el("permanent").checked;
     payload.memory = {topic:el("memory-topic").value.trim(),fact:el("memory-fact").value.trim(),scope:el("memory-scope").value,
@@ -214,7 +245,7 @@ el("conversation-form").onsubmit = async event => {
       return;
     }
   }
-  const ok = await act(answering ? "answer" : "ask", payload, el("send-words"));
+  const ok = await act(answering ? "answer" : replyTo ? "chat" : "ask", payload, el("send-words"));
   if (ok) el("conversation").close();
   else el("dialog-notice").textContent = el("notice").textContent;
 };

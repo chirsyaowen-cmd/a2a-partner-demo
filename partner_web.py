@@ -21,6 +21,7 @@ from a2a.helpers import get_message_text, new_text_message
 from google.protobuf.json_format import MessageToDict
 
 import clarifications
+import reception
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import FileResponse, JSONResponse, PlainTextResponse
 from starlette.routing import Route
@@ -64,6 +65,11 @@ def workspace(config, port):
             answer TEXT, author TEXT NOT NULL DEFAULT 'unconfirmed', PRIMARY KEY(invite,id)
         )""")
 
+        db.execute("""CREATE TABLE IF NOT EXISTS sent_turns (
+            invite TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, reply_to TEXT,
+            kind TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', PRIMARY KEY(invite,id)
+        )""")
+
     async def check_access(request, call_next):
         path = request.url.path
         if path == "/a2a":
@@ -99,7 +105,8 @@ def workspace(config, port):
                     inbox.append(dict(id=task.id, body=get_message_text(msg),
                                       person=dict(msg.metadata).get("sender", config.peer_name),
                                       state=STATUS_TEXT.get(task.status.state, "处理中"),
-                                      questions=clarifications.thread(config.data, task.id, owner_view=True)))
+                                      questions=clarifications.thread(config.data, task.id, owner_view=True),
+                                      reception=reception.turns(config.data, task.id)))
             if not page.next_page_token:
                 break
             query.page_token = page.next_page_token
@@ -111,6 +118,8 @@ def workspace(config, port):
             for item in sent:
                 item["questions"] = [dict(q) for q in db.execute(
                     "SELECT id,question,answer,author FROM sent_questions WHERE invite=? ORDER BY rowid", (item["id"],))]
+                item["reception"] = [dict(r) for r in db.execute(
+                    "SELECT id,body,kind,text,reply_to FROM sent_turns WHERE invite=? ORDER BY rowid", (item["id"],))]
         saved = {}
         pref_path = config.data / "preferences.sqlite"
         if pref_path.is_file():
@@ -143,7 +152,7 @@ def workspace(config, port):
                     raise ValueError("请选择接受或拒绝。")
                 await asyncio.to_thread(reply_locally, config.data, key, choice, config.name)
                 return JSONResponse({"message": f"已{choice}邀约"})
-            if op not in ("send", "retry", "refresh", "ask"):
+            if op not in ("send", "retry", "refresh", "ask", "opening", "chat"):
                 return JSONResponse({"error": "没有这个操作"}, 404)
             with closing(sqlite3.connect(outbox)) as db, db:
                 if op == "send":
@@ -157,48 +166,69 @@ def workspace(config, port):
                     raise ValueError("当前对端没有对应的发件记录。")
                 if op == "send" and row[1] != body.strip():
                     raise ValueError("同一邀约编号不能替换正文。")
-                if op == "ask":
+                if op in ("ask","chat"):
                     if not row[2]:
                         raise ValueError("请等邀约送达后再提问。")
                     qid = str(UUID(str(payload.get("qid",""))))
                     question = clarifications.clean(payload.get("question"))
-                    db.execute("INSERT OR IGNORE INTO sent_questions(invite,id,question) VALUES(?,?,?)",
-                               (key,qid,question))
-                    saved = db.execute("SELECT question FROM sent_questions WHERE invite=? AND id=?", (key,qid)).fetchone()
-                    if saved[0] != question:
-                        raise ValueError("同一消息编号不能替换正文。")
+                    if op == "chat":
+                        reply_to = clarifications.clean(payload.get("reply_to"), 64)
+                        db.execute("""INSERT OR IGNORE INTO sent_turns(invite,id,body,reply_to,kind)
+                            VALUES(?,?,?,?,'unconfirmed')""", (key,qid,question,reply_to))
+                        saved = db.execute("SELECT body,reply_to FROM sent_turns WHERE invite=? AND id=?", (key,qid)).fetchone()
+                        if saved != (question,reply_to):
+                            raise ValueError("不能替换已提交的接话内容。")
+                    else:
+                        db.execute("INSERT OR IGNORE INTO sent_questions(invite,id,question) VALUES(?,?,?)",
+                                   (key,qid,question))
+                        saved = db.execute("SELECT question FROM sent_questions WHERE invite=? AND id=?", (key,qid)).fetchone()
+                        if saved[0] != question:
+                            raise ValueError("同一消息编号不能替换正文。")
             async with peer_client(row[0], config.token) as (_, client):
-                if op == "ask":
+                if op in ("ask","chat"):
                     msg = new_text_message(question, context_id=key, task_id=row[2], role=Role.ROLE_USER)
                     msg.message_id = qid
-                    msg.metadata.update({"kind":"question"})
+                    msg.metadata.update({"kind":"chat", "reply_to":reply_to} if op == "chat" else {"kind":"question"})
                     async for event in client.send_message(SendMessageRequest(message=msg)):
                         if event.HasField("task") and event.task.id == row[2]:
                             task = event.task
                             break
                     else:
                         raise ValueError("还未取得问题回执，请重试。")
-                elif row[2]:
+                elif row[2] and op != "opening":
                     task = await client.get_task(GetTaskRequest(id=row[2]))
                 else:
                     task = await deliver(client, row[1], key, config.name)
-            questions = MessageToDict(task.metadata).get("clarifications", [])
+            metadata = MessageToDict(task.metadata)
+            turns = metadata.get("reception", [])
+            if op == "chat" and not any(t["id"] == qid for t in turns):
+                raise ValueError("未取得接话回执，请查看最新进度。")
+            questions = metadata.get("clarifications", [])
             if op == "ask" and not any(q["id"] == qid for q in questions):
                 raise ValueError("尚未确认对方收到问题，请重试此问题。")
             with closing(sqlite3.connect(outbox)) as db, db:
                 db.execute("""UPDATE sent SET task_id=?, state=? WHERE id=? AND (state IS NULL OR state=?)""",
                            (task.id, task.status.state, key, WAITING))
+                for turn in turns:
+                    db.execute("""INSERT INTO sent_turns(invite,id,body,kind,text) VALUES(?,?,?,?,?)
+                        ON CONFLICT(invite,id) DO UPDATE SET kind=excluded.kind, text=excluded.text
+                        WHERE sent_turns.kind IN ('unconfirmed','unavailable')""",
+                        (key,turn["id"],turn["body"],turn["kind"],turn["text"]))
                 for q in questions:
                     # 迟到的待答回执不能覆盖已经收到的本人原话。
                     db.execute("""UPDATE sent_questions SET answer=?, author=?
                         WHERE invite=? AND id=? AND author IN ('unconfirmed','handoff')""",
                         (q.get("answer"),q["author"],key,q["id"]))
-            if op == "ask":
-                return JSONResponse({"message":"已收到问题回执。"})
+            if op in ("ask","chat"):
+                return JSONResponse({"message":"消息已送达。"})
             return JSONResponse({"message": "已查看答复" if op == "refresh" else "邀约已送达"})
         except (ValueError, TypeError) as exc:
             return JSONResponse({"error": str(exc)}, 400)
         except (TaskNotFoundError, InvalidParamsError) as exc:
+            if op == "chat":
+                with closing(sqlite3.connect(outbox)) as db, db:
+                    db.execute("UPDATE sent_turns SET kind='failed', text=? WHERE invite=? AND id=? AND kind='unconfirmed'",
+                               (str(exc),key,qid))
             if op == "ask":
                 with closing(sqlite3.connect(outbox)) as db, db:
                     db.execute("""UPDATE sent_questions SET author='failed' WHERE invite=? AND id=?

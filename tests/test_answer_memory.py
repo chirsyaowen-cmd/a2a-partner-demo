@@ -82,6 +82,36 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.ask(key))["author"],"handoff")
         self.assertEqual(qa.thread(self.recipient,task)[0]["answer"],msg)
 
+    async def test_first_message_has_a_model_reply_and_sender_can_answer(self):
+        key = str(uuid4())
+        with patch("reception.propose", side_effect=[
+            {"action":"ask","text":"你想一起玩什么？"},
+            {"action":"handoff","text":"周六打羽毛球的安排我已转给本人。"},
+        ]) as model:
+            await self.post("a","send",id=key,body="想和你一起玩")
+            await self.post("a","send",id=key,body="想和你一起玩")
+            sent = (await self.client.get("https://a/workspace")).json()["sent"][0]
+            self.assertEqual(sent["reception"][0]["text"],"你想一起玩什么？")
+            self.assertEqual(model.call_args.args[1],"想和你一起玩")
+            payload = dict(id=key,qid=str(uuid4()),question="周六打羽毛球",reply_to="opening")
+            await self.post("a","chat",**payload)
+            await self.post("a","chat",**payload)
+            inbox = (await self.client.get("https://b/workspace")).json()["inbox"][0]
+            self.assertEqual([t["kind"] for t in inbox["reception"]],["ask","handoff"])
+            self.assertEqual(model.call_count,2)
+            self.assertEqual(inbox["state"],"等待答复")
+
+    async def test_unavailable_model_is_visible_and_original_invitation_can_retry(self):
+        key = str(uuid4())
+        await self.post("a","send",id=key,body="想和你一起玩")
+        old = (await self.client.get("https://a/workspace")).json()["sent"][0]
+        self.assertEqual(old["reception"][0]["kind"],"unavailable")
+        with patch("reception.propose", return_value={"action":"ask","text":"想玩什么？"}):
+            await self.post("a","opening",id=key)
+        new = (await self.client.get("https://a/workspace")).json()["sent"][0]
+        self.assertEqual(new["task"],old["task"])
+        self.assertEqual([(t["id"],t["kind"]) for t in new["reception"]],[("opening","ask")])
+
     def test_end_of_month_counts_calendar_months(self):
         self.assertEqual(qa.explicit_limits("这两个月每周一天", date(2026,12,31))[1], date(2027,2,28))
         self.assertEqual(qa.explicit_limits("未来十二个月", date(2026,12,2))[1], date(2027,12,2))

@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from uuid import uuid4
 
@@ -12,6 +13,9 @@ from invitation_demo import SKILL, WAITING, candidate_app
 
 
 class InvitationDeliveryTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.enterContext(patch("reception.propose", return_value={"action":"handoff", "text":"已收到邀约。"}))
+
     async def test_retry_after_restart_returns_original_waiting_invitation(self):
         invite_id = str(uuid4())
         body = "我想找懂硬件的技术合伙人，愿意聊聊吗？"

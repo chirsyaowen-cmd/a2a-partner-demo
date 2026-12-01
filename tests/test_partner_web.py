@@ -11,6 +11,9 @@ from partner_web import Instance, workspace
 
 
 class TwoWorkspacesTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.enterContext(patch("reception.propose", return_value={"action":"handoff", "text":"已收到邀约。"}))
+
     async def test_both_people_can_invite_and_decide_on_their_own_site(self):
         base_a, base_b = "https://a.example", "https://b.example"
         headers = {"X-Workspace-Action": "1"}
