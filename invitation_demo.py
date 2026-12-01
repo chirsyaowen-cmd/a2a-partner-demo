@@ -13,15 +13,17 @@ from a2a.client import A2ACardResolver, ClientConfig, create_client
 from a2a.client.errors import A2AClientError
 from a2a.helpers import get_message_text, new_task_from_user_message, new_text_message
 from a2a.server.agent_execution import AgentExecutor
+from a2a.server.models import TaskModel
 from a2a.server.request_handlers import DefaultRequestHandler
 from a2a.server.routes import create_agent_card_routes, create_jsonrpc_routes
 from a2a.server.tasks.database_task_store import DatabaseTaskStore
 from a2a.types import (
-    AgentCapabilities, AgentCard, AgentInterface, AgentSkill, ListTasksRequest,
-    Role, SendMessageRequest, TaskState,
+    AgentCapabilities, AgentCard, AgentInterface, AgentSkill, GetTaskRequest, ListTasksRequest,
+    Role, SendMessageRequest, TaskState, TaskStatus,
 )
 from a2a.utils.errors import InvalidParamsError, TaskNotCancelableError
-from sqlalchemy import URL
+from google.protobuf.json_format import MessageToDict
+from sqlalchemy import URL, create_engine, select, update
 from sqlalchemy.ext.asyncio import create_async_engine
 from starlette.applications import Starlette
 
@@ -29,6 +31,10 @@ from memory_demo import LABELS, ROOT, preferences
 
 SKILL = "receive-partner-invitation"
 WAITING = TaskState.TASK_STATE_INPUT_REQUIRED
+DECISIONS = {"接受": TaskState.TASK_STATE_COMPLETED,
+             "拒绝": TaskState.TASK_STATE_REJECTED}
+STATUS_TEXT = {WAITING: "等待本人答复", **
+               {state: f"小林已{choice}" for choice, state in DECISIONS.items()}}
 
 
 class CandidateAgent(AgentExecutor):
@@ -40,7 +46,7 @@ class CandidateAgent(AgentExecutor):
         await event_queue.enqueue_event(task)
 
     async def cancel(self, context, event_queue):
-        raise TaskNotCancelableError(message="此步只演示收件")
+        raise TaskNotCancelableError(message="暂不支持撤回邀约")
 
 
 class InvitationHandler(DefaultRequestHandler):
@@ -93,6 +99,7 @@ def candidate_app(data, port):
         try:
             yield
         finally:
+            await handler.aclose()
             await engine.dispose()
 
     return Starlette(routes=[
@@ -117,6 +124,35 @@ def invitation_text(args):
     raise ValueError("还没有保存条件。请提供邀约正文，或先用 memory_demo.py remember 保存条件。")
 
 
+def reply_locally(data, task_id, choice):
+    """候选人在自己的机器上答复。两次答复同时到达时，只有第一次能改变待答复状态。"""
+    path = data / "inbox.sqlite"
+    if not path.is_file():
+        raise ValueError("此目录没有候选方收件箱。")
+    status = TaskStatus(state=DECISIONS[choice])
+    status.timestamp.GetCurrentTime()
+    state_column = TaskModel.status["state"].as_string()
+    engine = create_engine(URL.create("sqlite", database=str(path)))
+    try:
+        with engine.begin() as connection:
+            changed = connection.execute(
+                update(TaskModel)
+                .where(TaskModel.id == task_id, state_column == TaskState.Name(WAITING))
+                .values(status=MessageToDict(status), last_updated=status.timestamp.ToDatetime())
+            )
+            if not changed.rowcount:
+                stored = connection.scalar(
+                    select(state_column).where(TaskModel.id == task_id))
+                if stored is None:
+                    raise ValueError("收件箱中没有这个任务编号，请从 inbox 复制编号。")
+                if stored != TaskState.Name(status.state):
+                    previous = STATUS_TEXT.get(TaskState.Value(stored), stored)
+                    raise ValueError(f"这条邀约已有结果：{previous}。")
+    finally:
+        engine.dispose()
+    return STATUS_TEXT[status.state]
+
+
 async def visit_candidate(args):
     if args.command == "send":
         body = invitation_text(args)
@@ -132,9 +168,15 @@ async def visit_candidate(args):
                 message = new_text_message(
                     body, role=Role.ROLE_USER, context_id=invite_id)
                 async for event in client.send_message(SendMessageRequest(message=message)):
-                    if not event.HasField("task") or event.task.status.state != WAITING:
-                        raise ValueError("未获得候选方的待答复回执。")
-                    print(f"已送达，等待本人答复 · 任务编号 {event.task.id}")
+                    if not event.HasField("task") or event.task.status.state not in STATUS_TEXT:
+                        raise ValueError("未获得有效的邀约回执。")
+                    print(
+                        f"已送达，{STATUS_TEXT[event.task.status.state]} · 任务编号 {event.task.id}")
+                return
+            if args.command == "status":
+                task = await client.get_task(GetTaskRequest(id=str(args.task_id)))
+                print(
+                    f"{task.id}  {STATUS_TEXT.get(task.status.state, TaskState.Name(task.status.state))}")
                 return
             request = ListTasksRequest(status=WAITING, history_length=1)
             while True:
@@ -162,15 +204,23 @@ def main():
     send.add_argument("--user", default="demo")
     send.add_argument("--invite-id", type=UUID, help="用同一个编号重发同一条邀约")
     commands.add_parser("inbox", help="查看小林收到的待答复邀约")
+    reply = commands.add_parser("reply", help="小林在本机答复一条收到的邀约")
+    reply.add_argument("task_id", type=UUID)
+    reply.add_argument("choice", choices=DECISIONS)
+    status = commands.add_parser("status", help="发起方凭任务编号查询结果")
+    status.add_argument("task_id", type=UUID)
     args = parser.parse_args()
     if args.command == "serve":
         uvicorn.run(candidate_app(args.data, args.port),
                     host="127.0.0.1", port=args.port)
         return 0
     try:
-        asyncio.run(visit_candidate(args))
+        if args.command == "reply":
+            print(reply_locally(args.data, str(args.task_id), args.choice))
+        else:
+            asyncio.run(visit_candidate(args))
     except (httpx.HTTPError, A2AClientError, ValueError) as exc:
-        print(f"操作未完成。请确认候选方已启动。{exc}", file=sys.stderr)
+        print(f"操作未完成。{exc}", file=sys.stderr)
         return 1
     return 0
 
