@@ -1,6 +1,7 @@
 """两个本机进程，通过 A2A 发送和接收第一条合作邀约。"""
 import argparse
 import asyncio
+import os
 import sqlite3
 import sys
 from contextlib import asynccontextmanager, closing
@@ -33,8 +34,47 @@ SKILL = "receive-partner-invitation"
 WAITING = TaskState.TASK_STATE_INPUT_REQUIRED
 DECISIONS = {"接受": TaskState.TASK_STATE_COMPLETED,
              "拒绝": TaskState.TASK_STATE_REJECTED}
-STATUS_TEXT = {WAITING: "等待本人答复", **
-               {state: f"小林已{choice}" for choice, state in DECISIONS.items()}}
+STATUS_TEXT = {WAITING: "等待答复", **{state: f"已{choice}" for choice, state in DECISIONS.items()}}
+
+
+def describe_state(state, name):
+    if state == WAITING:
+        return "等待本人答复"
+    return name + STATUS_TEXT[state] if state in STATUS_TEXT else TaskState.Name(state)
+
+
+@asynccontextmanager
+async def peer_client(base_url, token=None):
+    """根据对方公布的能力卡连接同一站点上的 A2A 接口。"""
+    async with httpx.AsyncClient(trust_env=False, timeout=15) as http:
+        card = await A2ACardResolver(http, base_url).get_agent_card()
+        if not any(skill.id == SKILL for skill in card.skills):
+            raise ValueError("对方的能力卡未声明可以接收合作邀约。")
+        expected = base_url.rstrip("/") + "/a2a"
+        matches = [i for i in card.supported_interfaces if i.protocol_binding == "JSONRPC" and i.url == expected and i.protocol_version == "1.0"]
+        if not matches:
+            raise ValueError("对方能力卡中的公开地址与配置不一致。")
+        # 只向已配置的对端发送凭据。
+        del card.supported_interfaces[:]
+        card.supported_interfaces.add().CopyFrom(matches[0])
+        if token:
+            http.headers["Authorization"] = f"Bearer {token}"
+        client = await create_client(card, client_config=ClientConfig(httpx_client=http, streaming=False))
+        try:
+            yield card, client
+        finally:
+            await client.close()
+
+
+async def deliver(client, body, invite_id, sender=None):
+    message = new_text_message(body, role=Role.ROLE_USER, context_id=invite_id)
+    if sender:
+        message.metadata.update({"sender": sender})
+    async for event in client.send_message(SendMessageRequest(message=message)):
+        if event.HasField("task") and event.task.status.state in STATUS_TEXT:
+            return event.task
+    raise ValueError("未获得有效的邀约回执。")
+
 
 
 class CandidateAgent(AgentExecutor):
@@ -76,18 +116,19 @@ class InvitationHandler(DefaultRequestHandler):
             return await super().on_message_send(params, context)
 
 
-def candidate_app(data, port):
+def candidate_app(data, port, *, name="小林", public_url=None):
+    public_url = (public_url or f"http://127.0.0.1:{port}").rstrip("/")
     data.mkdir(parents=True, exist_ok=True)
     engine = create_async_engine(URL.create(
         "sqlite+aiosqlite", database=str(data / "inbox.sqlite")))
     store = DatabaseTaskStore(engine)
     card = AgentCard(
-        name="小林的候选方 Agent", description="接收合作邀约，等待小林本人答复", version="0.1.0",
+        name=f"{name}的 Agent", description=f"接收合作邀约，等待{name}本人答复", version="0.1.0",
         capabilities=AgentCapabilities(), default_input_modes=["text/plain"], default_output_modes=["text/plain"],
         skills=[AgentSkill(id=SKILL, name="接收合作邀约",
                            description="把邀约存入收件箱", tags=["合作邀约"])],
         supported_interfaces=[AgentInterface(
-            protocol_binding="JSONRPC", protocol_version="1.0", url=f"http://127.0.0.1:{port}/a2a",
+            protocol_binding="JSONRPC", protocol_version="1.0", url=f"{public_url}/a2a",
         )],
     )
     handler = InvitationHandler(
@@ -102,10 +143,12 @@ def candidate_app(data, port):
             await handler.aclose()
             await engine.dispose()
 
-    return Starlette(routes=[
+    app = Starlette(routes=[
         *create_agent_card_routes(card), *
         create_jsonrpc_routes(handler, rpc_url="/a2a"),
     ], lifespan=lifespan)
+    app.state.task_store = store
+    return app
 
 
 def invitation_text(args):
@@ -124,7 +167,7 @@ def invitation_text(args):
     raise ValueError("还没有保存条件。请提供邀约正文，或先用 memory_demo.py remember 保存条件。")
 
 
-def reply_locally(data, task_id, choice):
+def reply_locally(data, task_id, choice, name="小林"):
     """候选人在自己的机器上答复。两次答复同时到达时，只有第一次能改变待答复状态。"""
     path = data / "inbox.sqlite"
     if not path.is_file():
@@ -146,57 +189,44 @@ def reply_locally(data, task_id, choice):
                 if stored is None:
                     raise ValueError("收件箱中没有这个任务编号，请从 inbox 复制编号。")
                 if stored != TaskState.Name(status.state):
-                    previous = STATUS_TEXT.get(TaskState.Value(stored), stored)
+                    previous = describe_state(TaskState.Value(stored), name)
                     raise ValueError(f"这条邀约已有结果：{previous}。")
     finally:
         engine.dispose()
-    return STATUS_TEXT[status.state]
+    return describe_state(status.state, name)
 
 
 async def visit_candidate(args):
     if args.command == "send":
         body = invitation_text(args)
-    async with httpx.AsyncClient(trust_env=False, timeout=15) as http:
-        card = await A2ACardResolver(http, f"http://127.0.0.1:{args.port}").get_agent_card()
-        if not any(skill.id == SKILL for skill in card.skills):
-            raise ValueError("对方的能力卡未声明可以接收合作邀约。")
-        client = await create_client(card, client_config=ClientConfig(httpx_client=http, streaming=False))
-        try:
-            if args.command == "send":
-                invite_id = str(args.invite_id or uuid4())
-                print(f"发往{card.name} · 邀约编号 {invite_id}", flush=True)
-                message = new_text_message(
-                    body, role=Role.ROLE_USER, context_id=invite_id)
-                async for event in client.send_message(SendMessageRequest(message=message)):
-                    if not event.HasField("task") or event.task.status.state not in STATUS_TEXT:
-                        raise ValueError("未获得有效的邀约回执。")
-                    print(
-                        f"已送达，{STATUS_TEXT[event.task.status.state]} · 任务编号 {event.task.id}")
+    async with peer_client(args.url or f"http://127.0.0.1:{args.port}", os.getenv("PARTNER_LINK_TOKEN")) as (card, client):
+        if args.command == "send":
+            invite_id = str(args.invite_id or uuid4())
+            print(f"发往{card.name} · 邀约编号 {invite_id}", flush=True)
+            task = await deliver(client, body, invite_id)
+            print(f"已送达，{STATUS_TEXT[task.status.state]} · 任务编号 {task.id}")
+            return
+        if args.command == "status":
+            task = await client.get_task(GetTaskRequest(id=str(args.task_id)))
+            print(f"{task.id}  {STATUS_TEXT.get(task.status.state, TaskState.Name(task.status.state))}")
+            return
+        request = ListTasksRequest(status=WAITING, history_length=1)
+        while True:
+            page = await client.list_tasks(request)
+            for task in page.tasks:
+                print(f"{task.id}  等待本人答复  {get_message_text(task.history[0])}")
+            if not page.next_page_token:
+                if not page.total_size:
+                    print("收件箱为空。")
                 return
-            if args.command == "status":
-                task = await client.get_task(GetTaskRequest(id=str(args.task_id)))
-                print(
-                    f"{task.id}  {STATUS_TEXT.get(task.status.state, TaskState.Name(task.status.state))}")
-                return
-            request = ListTasksRequest(status=WAITING, history_length=1)
-            while True:
-                page = await client.list_tasks(request)
-                for task in page.tasks:
-                    print(
-                        f"{task.id}  等待本人答复  {get_message_text(task.history[0])}")
-                if not page.next_page_token:
-                    if not page.total_size:
-                        print("收件箱为空。")
-                    return
-                request.page_token = page.next_page_token
-        finally:
-            await client.close()
+            request.page_token = page.next_page_token
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--data", type=Path, default=ROOT / ".data")
+    parser.add_argument("--url", help="远端实例的公开地址")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("serve", help="启动本机候选方 Agent")
     send = commands.add_parser("send", help="用已确认条件或指定正文发出邀约")

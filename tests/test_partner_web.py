@@ -1,0 +1,69 @@
+import tempfile
+import unittest
+from contextlib import AsyncExitStack
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+import httpx
+
+from partner_web import Instance, workspace
+
+
+class TwoWorkspacesTest(unittest.IsolatedAsyncioTestCase):
+    async def test_both_people_can_invite_and_decide_on_their_own_site(self):
+        base_a, base_b = "https://a.example", "https://b.example"
+        headers = {"X-Workspace-Action": "1"}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            config_a = Instance("阿远", "小林", base_a, base_b, root/"a", "first-pw", "shared")
+            config_b = Instance("小林", "阿远", base_b, base_a, root/"b", "second-pw", "shared")
+            ids = {}
+            for restart in (False, True):
+                apps = {base_a: workspace(config_a, 8766), base_b: workspace(config_b, 8765)}
+                online = {base_a, base_b}
+
+                async def dispatch(request):
+                    site = f"{request.url.scheme}://{request.url.host}"
+                    if site not in online:
+                        raise httpx.ConnectError("offline", request=request)
+                    return await httpx.ASGITransport(app=apps[site]).handle_async_request(request)
+
+                transport = httpx.MockTransport(dispatch)
+                real_client = httpx.AsyncClient
+                async with AsyncExitStack() as stack:
+                    for app in apps.values():
+                        await stack.enter_async_context(app.router.lifespan_context(app))
+                    a = await stack.enter_async_context(real_client(base_url=base_a, transport=transport,
+                        auth=("owner","first-pw"), headers=headers))
+                    b = await stack.enter_async_context(real_client(base_url=base_b, transport=transport,
+                        auth=("owner","second-pw"), headers=headers))
+                    stack.enter_context(patch("invitation_demo.httpx.AsyncClient",
+                        side_effect=lambda **kw: real_client(transport=transport, **kw)))
+                    self.assertEqual((await a.get("/")).content, (await b.get("/")).content)
+                    self.assertEqual((await b.get("/workspace", auth=("owner","first-pw"))).status_code, 401)
+                    self.assertEqual((await a.post("/a2a")).status_code, 401)
+                    card = (await a.get("/.well-known/agent-card.json", auth=None)).json()
+                    self.assertEqual(card["supportedInterfaces"][0]["url"], base_a+"/a2a")
+                    if not restart:
+                        for sender, body in ((a,"硬件合作"),(b,"软件合作")):
+                            key = str(uuid4())
+                            ids[body] = key
+                            if sender is a:
+                                online.remove(base_b)
+                                self.assertEqual((await a.post("/workspace/send",json={"id":key,"body":body})).status_code,502)
+                                online.add(base_b)
+                                self.assertEqual((await a.post("/workspace/retry",json={"id":key})).status_code,200)
+                            self.assertEqual((await sender.post("/workspace/send",json={"id":key,"body":body})).status_code,200)
+                        for receiver, other, body, person, choice in (
+                            (b,a,"硬件合作","阿远","接受"),(a,b,"软件合作","小林","拒绝")
+                        ):
+                            inbox = (await receiver.get("/workspace")).json()["inbox"]
+                            self.assertEqual([(r["body"],r["person"]) for r in inbox],[(body,person)])
+                            payload = {"id":inbox[0]["id"],"choice":choice}
+                            self.assertEqual((await other.post("/workspace/reply",json=payload)).status_code,400)
+                            self.assertEqual((await receiver.post("/workspace/reply",json=payload)).status_code,200)
+                    for owner, key, outcome in ((a,ids["硬件合作"],"已接受"),(b,ids["软件合作"],"已拒绝")):
+                        self.assertEqual((await owner.post("/workspace/refresh",json={"id":key})).status_code,200)
+                        sent = (await owner.get("/workspace")).json()["sent"]
+                        self.assertEqual([(r["id"],r["state"]) for r in sent],[(key,outcome)])
