@@ -1,10 +1,42 @@
 # A2A 找合伙人 Demo
 
-把“我想找什么样的合伙人”变成能修改、关掉程序还能找回的记忆。第一步支持城市、角色和技能。每次提取会把原话和当前条件发往 DeepSeek，确认后的条件和检索索引保存在本机。
+同一套 Web 应用运行两份。每个人都有自己的写信页、发件箱和收件箱，双方可以同时邀请对方。每一封信由收件人决定接受或拒绝。
+
+## 打开两个工作台
+
+使用 Python 3.12，先运行 `python3.12 -m venv .venv` 和 `.venv/bin/python -m pip install -r requirements.txt`。分别启动两个进程：
+
+```sh
+# 阿远
+.venv/bin/python partner_web.py --port 8766 --name 阿远 --peer-name 小林 --peer-url http://127.0.0.1:8765
+
+# 小林
+.venv/bin/python partner_web.py --port 8765 --name 小林 --peer-name 阿远 --peer-url http://127.0.0.1:8766
+```
+
+打开 [阿远的工作台](http://127.0.0.1:8766) 和 [小林的工作台](http://127.0.0.1:8765)。阿远先写邀约，小林在「我收到的」点刷新并答复。阿远在「我发出的」点「查看答复」。小林发起另一封邀约时，使用同样的操作。
+
+每个端口默认使用各自的 `.data/instances/端口号`。发件方在投递前保存正文和邀约编号，离线时可以在发件箱重试。收件方保存最终答复。若要在页面里引用记忆，把下面记忆命令的 `--data .data/instances/8766` 放在 `remember` 前，即可为阿远的工作台保存条件。手写邀约无需模型密钥。
+
+## 分开部署
+
+在两台主机或两个服务上运行同一份代码，启动命令都是 `.venv/bin/python partner_web.py`。分别为进程设置以下环境变量：
+
+| 变量 | 阿远实例示例 | 小林实例示例 |
+| --- | --- | --- |
+| `PARTNER_NAME` / `PARTNER_PEER_NAME` | 阿远 / 小林 | 小林 / 阿远 |
+| `PARTNER_PUBLIC_URL` | `https://yuan.example.com` | `https://lin.example.com` |
+| `PARTNER_PEER_URL` | `https://lin.example.com` | `https://yuan.example.com` |
+| `PARTNER_HOST` / `PORT` | `0.0.0.0` / `8766` | `0.0.0.0` / `8765` |
+| `PARTNER_DATA` | 阿远的持久化目录 | 小林的独立持久化目录 |
+| `PARTNER_OWNER_PASSWORD` | 阿远自己的工作台密码 | 小林自己的工作台密码 |
+| `PARTNER_LINK_TOKEN` | 两端约定的随机密钥 | 同一把密钥 |
+
+把示例域名换成实际域名，并在各自的域名根路径配置 HTTPS 反向代理，将请求转发到对应进程，保留 Authorization 头。浏览器用账号 `owner` 和该实例的工作台密码登录。两个后端先读取对方的公开能力卡，再用约定的密钥投递和查回执。每个实例运行一个进程，重启时挂回原数据目录。该方案用于两位固定参与者的演示，OAuth 代发授权留待后续接入。
 
 ## 试一次改口
 
-使用 Python 3.12。首次安装运行 `python3.12 -m venv .venv` 和 `.venv/bin/python -m pip install -r requirements.txt`。在本目录的 `.env` 填写 `DEEPSEEK_API_KEY=你的密钥`。首次保存或检索会下载约 90 MB 的中文向量模型，之后复用本地缓存。
+在本目录的 `.env` 填写 `DEEPSEEK_API_KEY=你的密钥`。首次保存或检索会下载约 90 MB 的中文向量模型，之后复用本地缓存。
 
 ```sh
 .venv/bin/python memory_demo.py remember '只找杭州的技术合伙人'
@@ -17,7 +49,7 @@
 
 默认使用演示用户 `demo`，加 `--user 小林` 可切换本地档案，例如 `.venv/bin/python memory_demo.py --user 小林 show`。档案选择用于演示，身份授权会在后续步骤接入。
 
-## 发送第一条合作邀约
+## 使用命令行体验 A2A
 
 用两个终端模拟发起方和候选方。小林是预置的演示候选人。先在第一个终端启动小林的 Agent：
 

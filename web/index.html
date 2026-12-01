@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>合伙人来信</title><link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/workspace.js" defer></script>
+</head>
+<body>
+<header><div class="bar"><div class="brand"><i class="mailmark" aria-hidden="true"></i>合伙人来信</div><span class="owner"><i></i><span id="owner">我的工作台</span></span></div></header>
+<main>
+<h1>邀约工作台</h1>
+<div class="grid">
+<section class="compose panel">
+<div class="stripe"></div>
+<div class="address"><div><span class="label">收件人</span><h2 id="peer">对方</h2></div><div class="stamp" aria-hidden="true">✉</div></div>
+<form id="form"><div class="field"><label for="body">合作邀约</label><button type="button" id="use" class="text" hidden>使用已保存条件</button></div>
+<textarea id="body" maxlength="2000" placeholder="介绍你的项目，说说你想和对方一起做什么…" required></textarea>
+<div class="composefoot"><span id="length">0 / 2000</span><button class="primary" id="submit">发送邀约 <span aria-hidden="true">↗</span></button></div></form>
+</section>
+<section class="mailbox panel"><div class="tabs" role="group" aria-label="切换信箱"><button id="received" aria-pressed="true">我收到的 <b>0</b></button><button id="sent" aria-pressed="false">我发出的 <b>0</b></button><button class="reload" id="reload" aria-label="重新读取本机信箱" title="重新读取本机信箱">↻</button></div><div id="list"></div></section>
+</div><p id="notice" role="status" aria-live="polite"></p>
+</main></body></html>
