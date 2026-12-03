@@ -36,6 +36,7 @@ function draft() {
   return drafts.get(selected);
 }
 function selectRoom(key) {
+  window.closeShortlist?.();
   selected = key;
   localStorage.setItem("invitation-room", key);
   el("sidebar").classList.remove("open");
@@ -67,6 +68,7 @@ async function load() {
   updateRoleButton();
   render();
   window.refreshDiscovery?.();
+  window.syncShortlistView?.();
 }
 function updateRoleButton() {
   const labels = {investor: "投资人", founder: "创业者"};
@@ -78,6 +80,8 @@ function updateRoleButton() {
   const founder = snapshot.participant_role === "founder";
   el("find-investors").hidden = !founder;
   el("open-discovery").hidden = !snapshot.participant_role;
+  el("open-shortlist").hidden = !snapshot.participant_role;
+  el("open-shortlist").textContent = founder ? "投资人名单" : "项目名单";
   if (!founder && el("investor-dialog").open) el("investor-dialog").close();
   el("edit-bp").hidden = !founder;
   el("edit-bp").textContent = snapshot.bp ? "我的 BP" : "上传 BP";
@@ -240,6 +244,7 @@ function screeningPanel(panel, person, introduction) {
 function showProject(id) {
   editingProject = snapshot.projects.find(project => project.project_id === id);
   const project = editingProject;
+  el("project-shortlist").hidden = !project;
   el("bp-project").value = project?.project_id || "new";
   el("bp-form").reset();
   el("bp-notice").textContent = "";
@@ -284,6 +289,10 @@ el("edit-bp").onclick = () => {
   el("bp-dialog").showModal();
 };
 el("bp-project").onchange = () => showProject(el("bp-project").value);
+el("project-shortlist").onclick = () => {
+  el("bp-dialog").close();
+  window.openShortlist("project:" + editingProject.project_id);
+};
 el("close-bp").onclick = () => el("bp-dialog").close();
 el("bp-dialog").oncancel = event => {
   if (savingProject) event.preventDefault();
@@ -301,6 +310,7 @@ async function saveProject(work, message) {
     projectOptions(result.id || snapshot.projects.find(project => project.active)?.project_id);
     el("bp-notice").textContent = editingProject?.introduction ? result.message :
       "BP 已保存。暂未取得介绍，请检查模型配置后点击「生成介绍草稿」。";
+    return result.id;
   } catch (error) {
     el("bp-notice").textContent = error.message;
   } finally {
@@ -325,9 +335,12 @@ el("edit-intro-answer").onclick = () => {
 el("answer-intro").onclick = () => changeIntro("answer", {
   answer: el("intro-answer").value, introduction: el("intro-text").value
 });
-el("confirm-intro").onclick = () => changeIntro("confirm", {introduction: el("intro-text").value});
+el("confirm-intro").onclick = async () => {
+  const id = await changeIntro("confirm", {introduction: el("intro-text").value});
+  if (id) el("project-shortlist").click();
+};
 
-el("bp-form").onsubmit = event => {
+el("bp-form").onsubmit = async event => {
   event.preventDefault();
   const file = el("bp-file").files[0];
   if (!file) return;
@@ -337,7 +350,7 @@ el("bp-form").onsubmit = event => {
   }
   const query = new URLSearchParams({name: file.name, project: editingProject?.project_id || "new"});
   if (editingProject) query.set("revision", editingProject.revision);
-  saveProject(async () => {
+  const id = await saveProject(async () => {
     const response = await fetch("/workspace/bp?" + query, {
       method: "POST", headers: {"Content-Type":"application/pdf", "X-Workspace-Action":"1"}, body: file
     });
@@ -347,6 +360,7 @@ el("bp-form").onsubmit = event => {
     }
     return {id: response.headers.get("X-Project-Id"), message: "已根据 BP 生成介绍草稿。"};
   }, "正在读取 PDF 并生成介绍…");
+  if (id) el("project-shortlist").click();
 };
 el("edit-role").onclick = () => {
   const form = el("role-form");
@@ -417,6 +431,7 @@ el("role-form").onsubmit = async event => {
     render();
     el("role-dialog").close();
     await load().catch(e => notice(e.message, true));
+    window.openShortlist();
   } catch {
     el("role-notice").textContent = "未能确认保存结果，请重试。";
   } finally {
@@ -473,6 +488,7 @@ el("preference-form").onsubmit = async event => {
     el("preference-dialog").close();
     render();
     notice("已记住投资偏好。");
+    window.openShortlist("investor");
   } catch (error) {
     el("preference-notice").textContent = error.message;
     await load().catch(e => notice(e.message, true));

@@ -5,14 +5,20 @@
 <title>合伙人来信</title><link rel="stylesheet" href="/assets/style.css">
 <script src="/assets/workspace.js" defer></script>
 <script src="/assets/discovery.js" defer></script>
+<script src="/assets/intake.js" defer></script>
+<script src="/assets/shortlist.js" defer></script>
 </head>
 <body>
-<header class="top"><div class="top-inner"><a class="brand" href="/"><i class="brandmark" aria-hidden="true"></i>合伙人来信</a><div class="identity"><i aria-hidden="true"></i><span id="owner">我的工作台</span><button type="button" class="quiet" id="edit-preference" aria-haspopup="dialog" aria-controls="preference-dialog" hidden>投资偏好</button><button type="button" class="quiet" id="edit-role" aria-haspopup="dialog" aria-controls="role-dialog" disabled>选择身份</button><button type="button" class="quiet" id="open-discovery" hidden>持续发现</button><button type="button" class="quiet" id="open-memories">我的记忆</button><button type="button" class="quiet" id="find-investors" hidden>找投资人</button><button type="button" class="quiet" id="edit-bp" aria-haspopup="dialog" hidden>上传 BP</button></div></div></header>
+<header class="top"><div class="top-inner"><a class="brand" href="/"><i class="brandmark" aria-hidden="true"></i>合伙人来信</a><div class="identity"><i aria-hidden="true"></i><span id="owner">我的工作台</span><button type="button" class="solid" id="open-shortlist" hidden>我的名单</button><button type="button" class="quiet" id="edit-preference" aria-haspopup="dialog" aria-controls="preference-dialog" hidden>投资偏好</button><button type="button" class="quiet" id="edit-role" aria-haspopup="dialog" aria-controls="role-dialog" disabled>选择身份</button><button type="button" class="quiet" id="open-discovery" hidden>持续发现</button><button type="button" class="quiet" id="open-memories">我的记忆</button><button type="button" class="quiet" id="find-investors" hidden>示例搜索</button><button type="button" class="quiet" id="edit-bp" aria-haspopup="dialog" hidden>上传 BP</button></div></div></header>
 <main class="workspace">
 <aside class="sidebar" id="sidebar"><div class="side-head"><h1>会话</h1><button id="new" class="solid">＋ 新邀约</button></div>
 <div class="filters" role="group" aria-label="筛选会话"><button data-filter="all" aria-pressed="true">全部</button><button data-filter="inbox">收到的</button><button data-filter="sent">发出的</button></div>
 <nav id="rooms" aria-label="会话列表"></nav></aside>
-<section class="chat" aria-label="当前会话">
+<section id="shortlist" hidden aria-labelledby="list-title">
+<div class="list-header"><div><h1 id="list-title">我的名单</h1><label id="list-project-label" hidden>项目 <select id="list-project"></select></label></div><button type="button" class="quiet" id="list-close">返回会话</button></div>
+<p id="list-notice" role="status" aria-live="polite"></p><div id="list-body"></div>
+</section>
+<section class="chat" id="chat-pane" aria-label="当前会话">
 <div class="chat-head"><div class="room-heading"><button class="mobile-list" id="show-list" aria-label="选择会话">☰</button><div><div class="title-line"><h2 id="room-title">邀约群聊</h2><span class="status" id="room-state" hidden></span></div><div id="members" class="members"></div>
 <button type="button" class="quiet" id="edit-project" aria-haspopup="dialog" hidden>选择所属项目</button></div></div><button class="quiet" id="reload" title="同步最新消息">刷新</button></div>
 <div class="feed" id="feed" role="log" aria-label="聊天消息"></div>
@@ -42,6 +48,7 @@
 <dialog id="bp-dialog" aria-labelledby="bp-title">
 <h2 id="bp-title">项目介绍与 BP</h2>
 <label>项目<select id="bp-project"></select></label>
+<button type="button" class="action" id="project-shortlist" hidden>本项目的投资人名单</button>
 <section id="intro-panel" hidden>
 <h3 id="intro-state"></h3>
 <label id="intro-editor">介绍正文<textarea id="intro-text" rows="4" maxlength="2000"></textarea></label>
@@ -82,9 +89,13 @@
 <button type="button" class="quiet" id="revise-preference" hidden>返回修改</button>
 <button type="submit" class="solid" id="submit-preference">核对偏好</button>
 </div></form></dialog>
+<dialog id="intake-dialog" aria-labelledby="intake-title">
+<div class="discovery-header"><div><h2 id="intake-title">我的委托</h2><p>自己的 Agent · 开场问答</p></div><button type="button" class="quiet" id="intake-close">关闭</button></div>
+<p id="intake-status" role="status" aria-live="polite"></p><div id="intake-panel"></div>
+</dialog>
 <dialog id="memories-dialog" aria-labelledby="memories-heading">
 <div class="discovery-header"><div><h2 id="memories-heading">我的记忆</h2><p>查看、修改或撤回 Agent 记住的内容。</p></div><button type="button" class="quiet" id="close-memories">关闭</button></div>
-<p id="memories-notice" role="status" aria-live="polite"></p><div id="all-memories"></div>
+<p id="memories-notice" role="status" aria-live="polite"></p><div id="mandate-memories"></div><div id="all-memories"></div>
 </dialog>
 <dialog id="discovery-dialog" aria-labelledby="discovery-heading">
 <div class="discovery-header"><div><h2 id="discovery-heading">持续发现</h2><p>你的 Agent 会持续寻找合适的人，并在需要时向你提问。</p></div><button type="button" class="quiet" id="close-discovery">关闭</button></div>
@@ -92,8 +103,16 @@
 <div id="discovery-content">
 <label>选择范围<select id="discovery-scope"></select></label>
 <p id="discovery-empty" hidden>请先确认一个项目介绍，再开启持续发现。</p>
+<button type="button" class="action" id="edit-intake" hidden>和 Agent 核对委托</button>
 <form id="discovery-form">
 <label>公开介绍<textarea id="discovery-summary" rows="3" maxlength="2000" placeholder="填写愿意分享给对方的介绍"></textarea></label>
+<fieldset id="directory-project-info" hidden><legend>公开项目资料</legend>
+<label>项目展示名称<input id="directory-project-title" maxlength="100"></label>
+<label><input type="checkbox" name="directory-progress" value="已经有工厂付费"> 已经有工厂付费</label>
+<label><input type="checkbox" name="directory-progress" value="已经有工厂试用"> 已经有工厂试用</label>
+<label><input type="checkbox" name="directory-progress" value="已有客户续费"> 已有客户续费</label>
+<label>其他已确认进展<input id="directory-other-progress" placeholder="多个进展用顿号分开"></label>
+</fieldset>
 <label>我的私有需求<textarea id="discovery-criteria" rows="3" maxlength="2000" placeholder="填写你的筛选想法，仅供自己的 Agent 判断"></textarea></label>
 <div class="discovery-fields"><label>融资阶段<input id="discovery-stages" maxlength="200" placeholder="例如：种子轮"></label><label>行业<input id="discovery-sectors" maxlength="200" placeholder="例如：工业 AI"></label><label><span id="discovery-support-label">希望获得的帮助</span><input id="discovery-support" maxlength="200" placeholder="例如：客户引荐"></label></div>
 <p class="discovery-hint">多个条件用逗号分隔。公开介绍会展示给其他参与者；私有需求只用于自己的判断。</p>
@@ -102,7 +121,7 @@
 <div class="controls"><button class="solid">保存设置</button></div>
 </form>
 <section class="discovery-section"><h3>需要你回答</h3><p class="discovery-hint">你的回答会自动记住，你可以随时修改或撤回。</p><div id="discovery-questions"></div></section>
-<section class="discovery-section"><h3>发现的人选</h3><div id="discovery-matches"></div></section>
+<section class="discovery-section"><h3>初筛与邀约进度</h3><button id="discovery-shortlist" type="button" class="action">查看优先名单</button><div id="discovery-matches"></div></section>
 <section class="discovery-section"><h3>已记住</h3><p class="discovery-hint">只有标为可分享的内容会被用于对外回答。</p><div id="discovery-memories"></div></section>
 <section class="discovery-section"><h3>运行情况</h3><p id="discovery-status"></p><p id="discovery-usage"></p></section>
 </div></dialog></body></html>

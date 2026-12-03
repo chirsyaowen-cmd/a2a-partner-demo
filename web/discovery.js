@@ -34,6 +34,12 @@
     get("discovery-support-label").textContent = scope === "investor" ? "可以提供的帮助" : "希望获得的帮助";
     get("discovery-summary").value = item.summary || "";
     get("discovery-criteria").value = item.criteria || "";
+    get("directory-project-info").hidden = !scope.startsWith("project:");
+    get("directory-project-title").value = item.project_info?.title || "";
+    const progress = item.project_info?.progress || [];
+    const boxes = [...document.querySelectorAll("[name=directory-progress]")];
+    for (const box of boxes) box.checked = progress.includes(box.value);
+    get("directory-other-progress").value = progress.filter(v => !boxes.some(box => box.value === v)).join("、");
     get("discovery-enabled").checked = Boolean(item.enabled);
     get("discovery-published").checked = Boolean(item.published);
     for (const field of fields) {
@@ -106,6 +112,7 @@
       card.append(heading);
       if (match.summary) card.append(line("p", match.summary));
       if (match.reason) card.append(line("p", match.reason));
+      if (match.funding_reason) card.append(line("p", match.funding_reason));
       const history = [...(match.history || []), ...(match.questions || [])];
       if (history.length) {
         const details = document.createElement("details");
@@ -134,7 +141,7 @@
   }
   function renderMemories(container, memories, all = false) {
     container.replaceChildren();
-    if (!memories.length) container.append(line("p", "还没有记住的回答。", "discovery-hint"));
+    if (!memories.length) container.append(line("p", "还没有来自邀约或发现追问的回答。", "discovery-hint"));
     for (const fact of memories) {
       const card = line("article", "", "discovery-card");
       card.append(line("strong", fact.topic || fact.question || "我的回答"), line("p", fact.text));
@@ -186,6 +193,7 @@
     select.parentElement.hidden = !scope;
     get("discovery-empty").hidden = Boolean(scope);
     get("discovery-form").hidden = !scope;
+    get("edit-intake").hidden = !scope;
     if (!dirty) showSettings();
     renderQuestions(); renderMatches();
     renderMemories(get("discovery-memories"), (data.memories || []).filter(item => item.scope === scope || item.scope === "general"));
@@ -210,6 +218,14 @@
       const response = await fetch("/workspace/memories", {cache:"no-store"});
       const result = await response.json();
       if (!response.ok) throw Error(result.error || "无法读取记忆。");
+      const mandates = get("mandate-memories");
+      mandates.replaceChildren();
+      for (const item of result.mandates || []) {
+        const card = line("article", "", "discovery-card");
+        card.append(line("strong", scopeName(item.scope)), line("p", item.text),
+          action("和 Agent 核对委托", () => window.openIntake(item.scope)));
+        mandates.append(card);
+      }
       renderMemories(get("all-memories"), result.memories || [], true);
     } catch (error) { message(error.message, true); }
   }
@@ -217,7 +233,23 @@
   get("close-memories").onclick = () => memoriesDialog.close();
   memoriesDialog.onclose = () => { editing = false; };
   window.refreshDiscovery = refresh;
-  get("open-discovery").onclick = () => { message(""); dialog.showModal(); refresh(true); };
+  window.refreshIntakeMemories = refreshMemories;
+  get("edit-intake").onclick = () => {
+    const pending = {};
+    if (dirty) for (const key of fields) {
+      const values = get("discovery-" + key).value.split(/[,，、\n]/).map(s => s.trim()).filter(Boolean);
+      if (JSON.stringify(values) !== JSON.stringify(currentScope().fields[key])) pending[key] = values;
+    }
+    window.openIntake(scope, false, pending);
+  };
+  window.applyIntakeFields = (savedScope, answers) => {
+    if (dialog.open && dirty && savedScope === scope)
+      for (const key of fields) get("discovery-" + key).value = (answers[key] || []).join("，");
+  };
+  get("open-discovery").onclick = async () => {
+    message(""); dialog.showModal(); await refresh(true);
+  };
+  get("discovery-shortlist").onclick = () => { dialog.close(); window.openShortlist(scope); };
   get("close-discovery").onclick = () => dialog.close();
   dialog.onclose = () => { dirty = false; editing = false; };
   get("discovery-scope").onchange = () => {
@@ -230,6 +262,11 @@
     const payload = {scope, enabled:get("discovery-enabled").checked, published:get("discovery-published").checked,
       summary:get("discovery-summary").value.trim(), criteria:get("discovery-criteria").value.trim(),
       fields:Object.fromEntries(fields.map(field => [field, get("discovery-" + field).value.split(/[,，、\n]/).map(x => x.trim()).filter(Boolean)]))};
+    if (scope.startsWith("project:")) payload.project_info = {
+      title:get("directory-project-title").value.trim(),
+      progress:[...Array.from(document.querySelectorAll("[name=directory-progress]:checked"), box => box.value),
+                ...get("directory-other-progress").value.split(/[,，、\n]/).map(x => x.trim()).filter(Boolean)]
+    };
     const button = event.submitter; button.disabled = true;
     dirty = false;
     if (!await operate("discovery-configure", payload)) dirty = true;

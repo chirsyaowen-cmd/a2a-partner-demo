@@ -215,11 +215,20 @@ def workspace(config, port):
                                  bp=dict(filename=row["filename"], pages=row["pages"]) if row and row["filename"] else None,
                                  conditions="，".join(f"{LABELS[k]}：{saved[k]}" for k in LABELS if k in saved)))
 
+    async def shortlist_snapshot(request):
+        try:
+            return JSONResponse(await asyncio.to_thread(service.shortlist, request.query_params.get("scope")))
+        except PermissionError as exc:
+            return JSONResponse({"error": str(exc)}, 403)
+        except (ValueError, TypeError) as exc:
+            return JSONResponse({"error": str(exc)}, 400)
+
     async def discovery_snapshot(request):
         return JSONResponse(await asyncio.to_thread(service.snapshot))
 
     async def memories_snapshot(request):
-        return JSONResponse({"memories": await asyncio.to_thread(knowledge.all_memories, config.data)})
+        return JSONResponse({"memories": await asyncio.to_thread(knowledge.all_memories, config.data),
+                             "mandates": await asyncio.to_thread(service.intake_memories)})
 
     bp_upload_slot = asyncio.Semaphore(1)
 
@@ -252,6 +261,11 @@ def workspace(config, port):
             payload = await request.json()
             if not isinstance(payload, dict):
                 raise ValueError("请求格式有误。")
+            if op in ("intake-start", "intake-interpret", "intake-confirm"):
+                result = await asyncio.to_thread(service.intake, payload.get("scope"), op.removeprefix("intake-"), payload)
+                return JSONResponse(result)
+            if op == "shortlist":
+                return JSONResponse(await asyncio.to_thread(service.shortlist, payload.get("scope"), payload))
             if op == "discovery-configure":
                 await asyncio.to_thread(service.configure, payload.get("scope"), payload)
                 return JSONResponse({"message": "发现设置已保存，后台将继续处理。"})
@@ -501,6 +515,7 @@ def workspace(config, port):
     app.add_middleware(BaseHTTPMiddleware, dispatch=check_access)
     app.routes.extend([Route("/", home), Route("/workspace", snapshot),
                        Route("/workspace/discovery", discovery_snapshot),
+                       Route("/workspace/shortlist", shortlist_snapshot, methods=["GET"]),
                        Route("/workspace/memories", memories_snapshot),
                        Route("/workspace/bp", upload_bp, methods=["POST"]),
                        Route("/workspace/{op}", action, methods=["POST"])])
