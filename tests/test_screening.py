@@ -53,6 +53,7 @@ class InvitationScreeningTest(unittest.IsolatedAsyncioTestCase):
                 db.execute("""INSERT INTO projects(project_id,version,filename,pages,passages,active,status)
                     VALUES(?,?,'BP.pdf',1,?,?,'confirmed')""",
                     (project,str(uuid4()),json.dumps([[1,content]]),active))
+        knowledge.remember(self.configs[0].data, "project:"+project_id, "paid", self.question, self.paid, shared=True)
         def choose(question, candidates):
             self.assertEqual(question,self.question)
             self.assertNotIn("其他项目的客户名单",str(candidates))
@@ -68,7 +69,7 @@ class InvitationScreeningTest(unittest.IsolatedAsyncioTestCase):
         await self.post(self.a, "send", id=key, body=self.body, project_id=project_id)
         self.assertEqual(self.model.call_count,4)
         self.assertEqual(self.choose.call_count,1)
-        reply = self.paid + "（BP 第1页）"
+        reply = self.paid
         self.assertEqual(self.model.call_args.args[1]["项目与对话"],
                          dict(summary=self.body,question=self.question,answer=reply))
         sent = (await self.a.get("/workspace")).json()["sent"][0]
@@ -82,6 +83,31 @@ class InvitationScreeningTest(unittest.IsolatedAsyncioTestCase):
             inbox = (await reader.get("/workspace")).json()["inbox"][0]
         self.assertEqual(inbox["screening"],dict(status="fit",reason=reason))
         self.assertEqual(inbox["state"],"等待答复")
+
+    async def test_investor_followup_waits_for_single_use_customer_consent(self):
+        project = str(uuid4())
+        with knowledge.connection(self.configs[0].data, write=True) as db:
+            db.execute("""INSERT INTO projects(project_id,version,filename,pages,passages,active,status)
+                          VALUES(?,?,'工厂试点.pdf',1,?,1,'confirmed')""",
+                       (project, str(uuid4()), json.dumps([[1, "试点客户是甲公司。"]])))
+        await self.post(self.a, "pilot-sharing", id=project, version="", pilot_count=3,
+                        industry="制造业", customer_names="甲公司")
+        self.model.side_effect = [dict(status="ask", text="哪几家在试点？"),
+                                  dict(status="unknown", text="已核对客户，本次仍需确认付款。")]
+        invite = str(uuid4())
+        await self.post(self.a, "send", id=invite, body=self.body, project_id=project)
+        await self.post(self.a, "refresh", id=invite)
+        card, = (await self.a.get("/workspace")).json()["disclosure_cards"]
+        self.assertEqual((card["preview"], card["peer"]), ("甲公司正在参与试点。", self.configs[1].public_url))
+        self.assertNotIn("甲公司", (await self.b.get("/workspace")).text)
+        agreement = dict(id=card["id"], project_id=project, decision="approve", text="甲公司正在试点。")
+        await self.post(self.a, "disclosure-decision", **agreement)
+        await self.post(self.a, "disclosure-decision", **agreement)
+        after = (await self.a.get("/workspace")).json()["disclosure_cards"][0]
+        self.assertFalse(after["awaiting_delivery"])
+        messages = (await self.b.get("/workspace")).json()["inbox"][0]["messages"]
+        self.assertEqual([m["text"] for m in messages if m["speaker"] == "sender_agent"], [agreement["text"]])
+        self.assertEqual(knowledge.facts(self.configs[0].data, "project:"+project), [])
 
     async def test_handoff_reassesses_owner_answers_and_recovers_model_failure(self):
         for answer,status in (("只有免费试用，暂时没有收入。","mismatch"),("我还不清楚。","unknown")):

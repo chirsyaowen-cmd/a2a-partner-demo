@@ -192,3 +192,8 @@ dialog .controls { justify-content:flex-end; margin-top:12px; }
 .list-reason { margin:7px 0; }
 .list-candidate details,.list-group>summary { color:var(--quiet); cursor:pointer; font-size:13px; }
 .list-candidate details p { margin-top:4px; overflow-wrap:anywhere; }
+
+.approval-card { align-self:flex-start; width:min(100%, 38rem); padding:1rem; border:1px solid #d4dfd9; border-radius:.8rem; background:white; overflow-wrap:anywhere; }
+.approval-card h3 { margin:.4rem 0 .8rem; font-size:1rem; }
+.approval-card label, #pilot-form label { display:grid; gap:.3rem; }
+.approval-card textarea { width:100%; box-sizing:border-box; }

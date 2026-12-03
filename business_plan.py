@@ -1,4 +1,4 @@
-"""创业者授权接待 Agent 引用的 PDF 文字。"""
+"""创始人工作台的私有商业计划书。"""
 import asyncio
 import json
 import sqlite3
@@ -26,6 +26,8 @@ def initialize(data):
             facts TEXT NOT NULL DEFAULT '[]', question TEXT NOT NULL DEFAULT '',
             answer TEXT NOT NULL DEFAULT '', preference TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'draft'
         )""")
+        from disclosures import initialize as initialize_disclosures
+        initialize_disclosures(db)
         columns = {column[1] for column in db.execute("PRAGMA table_info(projects)")}
         if "fa_history" not in columns:
             db.execute("ALTER TABLE projects ADD COLUMN fa_history TEXT NOT NULL DEFAULT '[]'")
@@ -38,18 +40,6 @@ def initialize(data):
             db.execute("""INSERT INTO projects(project_id,version,filename,pages,passages,active)
                           SELECT version,version,filename,pages,passages,1 FROM business_plan""")
             db.execute("DROP TABLE business_plan")
-
-
-def sources(db, scope):
-    if not scope.startswith("project:"):
-        return []
-    row = db.execute("""SELECT version, passages FROM owner.projects, owner.profile
-                        WHERE project_id=? AND participant_role='founder'""", (scope.split(':')[1],)).fetchone()
-    if not row:
-        return []
-    return [dict(id=f"bp:{row[0]}:{index}", topic=f"BP 第{page}页", fact=text,
-                 page=page, expires_on=None)
-            for index, (page, text) in enumerate(json.loads(row[1]))]
 
 
 def is_founder(db):

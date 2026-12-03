@@ -29,7 +29,9 @@ from google.protobuf.json_format import MessageToDict
 from sqlalchemy import URL, create_engine, select, update
 from sqlalchemy.ext.asyncio import create_async_engine
 from starlette.applications import Starlette
+from starlette.middleware.base import BaseHTTPMiddleware
 
+import disclosures
 import clarifications
 import reception
 import screening
@@ -50,7 +52,7 @@ def describe_state(state, name):
 
 
 @asynccontextmanager
-async def peer_client(base_url, token=None, skill=SKILL):
+async def peer_client(base_url, token=None, skill=SKILL, *, receipt=None):
     """根据对方公布的能力卡连接同一站点上的 A2A 接口。"""
     async with httpx.AsyncClient(trust_env=False, timeout=15) as http:
         card = await A2ACardResolver(http, base_url).get_agent_card()
@@ -67,6 +69,8 @@ async def peer_client(base_url, token=None, skill=SKILL):
         card.supported_interfaces.add().CopyFrom(matches[0])
         if token:
             http.headers["Authorization"] = f"Bearer {token}"
+        if receipt:
+            http.headers["X-Invitation-Receipt"] = receipt
         client = await create_client(card, client_config=ClientConfig(httpx_client=http, streaming=False))
         try:
             yield card, client
@@ -113,6 +117,13 @@ class InvitationHandler(DefaultRequestHandler):
         self.turn_locks = WeakValueDictionary()
         self.receive_lock = asyncio.Lock()
 
+    def check_invitation(self, task_id, *, bind=False):
+        try:
+            with clarifications.database(self.data) as db:
+                disclosures.check_receipt(db,"invitation",task_id,disclosures.incoming_receipt.get(),bind=bind)
+        except ValueError as exc:
+            raise InvalidParamsError(message=str(exc)) from exc
+
     async def on_get_task(self, params, context):
         task = await super().on_get_task(params, context)
         task.metadata.update({"messages": chat_history.messages(self.data, task.id),
@@ -123,6 +134,7 @@ class InvitationHandler(DefaultRequestHandler):
                 review = reception.assessment(db, task.id)
             if review and review["status"] == "ask":
                 task.metadata.update({"screening_question": review["reason"]})
+        self.check_invitation(params.id)
         return task
 
     async def on_message_send(self, params, context):
@@ -158,6 +170,7 @@ class InvitationHandler(DefaultRequestHandler):
             kind = dict(message.metadata).get("kind")
             if message.context_id != task.context_id or message.role != Role.ROLE_USER or kind not in ("question","chat"):
                 raise InvalidParamsError(message="请在原邀约下提交消息。")
+            self.check_invitation(task.id, bind=True)
             try:
                 if kind == "chat":
                     if task.status.state != WAITING:
@@ -183,12 +196,15 @@ class InvitationHandler(DefaultRequestHandler):
                 existing = page.tasks[0]
                 if get_message_text(existing.history[0]) != get_message_text(message):
                     raise InvalidParamsError(message="该邀约编号已经用于其他正文")
+                if dict(existing.history[0].metadata).get("sender") != dict(message.metadata).get("sender"):
+                    raise InvalidParamsError(message="同一邀约编号不能更换发件人。")
                 if dict(existing.history[0].metadata).get("recipient_scope") != dict(message.metadata).get("recipient_scope"):
                     raise InvalidParamsError(message="同一邀约编号不能更换所属项目。")
                 task = existing
             else:
                 params.configuration.return_immediately = False
                 task = await super().on_message_send(params, context)
+            self.check_invitation(task.id, bind=True)
         if task.status.state == WAITING:
             scope = dict(task.history[0].metadata).get("recipient_scope")
             if scope and not page.tasks:
@@ -253,6 +269,14 @@ def candidate_app(data, port, *, name="小林", public_url=None, screening_enabl
         *create_agent_card_routes(card, card_modifier=public_card), *
         create_jsonrpc_routes(handler, rpc_url="/a2a"),
     ], lifespan=lifespan)
+    async def invitation_receipt(request, call_next):
+        token = disclosures.incoming_receipt.set(request.headers.get("x-invitation-receipt", ""))
+        try:
+            return await call_next(request)
+        finally:
+            disclosures.incoming_receipt.reset(token)
+
+    app.add_middleware(BaseHTTPMiddleware, dispatch=invitation_receipt)
     app.state.task_store = store
     app.state.invitation_handler = handler
     return app

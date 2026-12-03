@@ -11,6 +11,7 @@ from uuid import uuid4
 
 import httpx
 
+import disclosures
 import directory
 import discovery
 import discovery_store
@@ -133,6 +134,37 @@ class DiscoveryTest(unittest.IsolatedAsyncioTestCase):
             await investor.tick()
             self.assertEqual([m["summary"] for m in investor.snapshot()["matches"]], ["医疗诊断"])
             model.assert_not_called()
+
+    async def test_discovery_customer_names_require_a_new_owner_decision(self):
+        founder = self.service("founder","founder")
+        investor = self.service("investor","investor")
+        scope = self.project(founder,"有制造业试点。")
+        self.configure(founder,scope,"有制造业试点。")
+        self.configure(investor,"investor","关注制造业")
+        await founder.tick()
+        await investor.tick()
+        project_id = scope.removeprefix("project:")
+        with discovery_store.database(founder.data) as db:
+            disclosures.save_settings(db,project_id,dict(version="",pilot_count=3,industry="制造业",customer_names="甲公司"))
+        self.configure(founder,scope,"制造业项目。甲公司正在参与试点。")
+        public_card = founder._card(founder._setting(scope),public=True)
+        self.assertEqual(public_card["summary"],"制造业项目。")
+        payload = dict(kind="question", request_id=str(uuid4()), target_card_id=founder.identity["id"]+":"+project_id,
+                       question="有几家试点？",receipt="b"*64,sender_card=dict(investor._card(investor._setting("investor"),public=True),revision=1))
+        self.assertIn("3 家",(await founder.receive(payload))["answer"])
+        question = dict(payload,request_id=str(uuid4()),question="能透露客户名字吗？")
+        self.assertEqual((await founder.receive(question))["status"],"waiting_owner")
+        self.assertNotIn("answer",await founder.receive(question))
+        with self.assertRaises(ValueError):
+            founder.answer(question["request_id"],"甲公司")
+        with discovery_store.database(founder.data) as db:
+            card, = disclosures.owner_cards(db,[])
+            disclosures.decide(db,card["id"],dict(project_id=project_id,decision="approve",text=card["preview"]))
+        with self.assertRaises(ValueError):
+            await founder.receive(dict(question,kind="answer-status",receipt="a"*64))
+        self.assertEqual((await founder.receive(question))["answer"],"甲公司正在参与试点。")
+        self.assertEqual((await founder.receive(dict(question,request_id=str(uuid4()))))["status"],"waiting_owner")
+        self.assertFalse(knowledge.facts(founder.data,scope,shared_only=True))
 
     async def test_reply_replay_memory_scope_and_retraction(self):
         founder = self.service("founder", "founder")
