@@ -20,8 +20,14 @@ function notice(text, error = false) {
   el("notice").classList.toggle("error", error);
 }
 function allRooms() {
-  return ["sent","inbox"].flatMap(side => snapshot[side].map(row =>
+  const invitations = ["sent","inbox"].flatMap(side => snapshot[side].map(row =>
     ({...row, side, key: side + "/" + row.id})));
+  const recommendations = (snapshot.recommendations || []).map(room => ({
+    side:"agent", key:"agent/" + room.scope, person:"我的 Agent",
+    title:room.project ? room.project + " · 人选推荐" : "人选推荐",
+    body:room.messages.at(-1).text, messages:room.messages
+  }));
+  return [...recommendations, ...invitations];
 }
 function active() { return allRooms().find(row => row.key === selected); }
 function projectById(id) { return snapshot.assignment_projects.find(p => p.id === id); }
@@ -50,7 +56,7 @@ async function load() {
   const latest = await response.json();
   if (token !== sequence) return;
   snapshot = latest;
-  if (selected === undefined) {
+  if (selected === undefined || (selected.startsWith("agent/") && !active())) {
     const rooms = allRooms();
     const saved = localStorage.getItem("invitation-room");
     selected = rooms.some(r => r.key === saved) ? saved :
@@ -477,7 +483,7 @@ el("preference-form").onsubmit = async event => {
 function renderRooms() {
   const list = el("rooms");
   list.replaceChildren();
-  const rooms = allRooms().filter(r => filter === "all" || filter === r.side);
+  const rooms = allRooms().filter(r => filter === "all" || filter === r.side || (filter === "inbox" && r.side === "agent"));
   for (const btn of document.querySelectorAll("[data-filter]"))
     btn.setAttribute("aria-pressed", String(btn.dataset.filter === filter));
   for (const room of rooms) {
@@ -485,9 +491,10 @@ function renderRooms() {
     item.setAttribute("aria-current", String(room.key === selected));
     const info = node("span","","room-info");
     const heading = node("span","","room-name");
-    heading.append(node("strong",room.person), node("small",room.side === "sent" ? "我发出" : "我收到"));
+    const privateRoom = room.side === "agent";
+    heading.append(node("strong",room.person), node("small",privateRoom ? room.title : room.side === "sent" ? "我发出" : "我收到"));
     info.append(heading,node("span",room.body,"preview"));
-    item.append(avatar(room.person,room.side === "sent" ? "self" : "person"),info);
+    item.append(avatar(room.person,privateRoom ? "agent" : room.side === "sent" ? "self" : "person"),info);
     list.append(item);
   }
   if (!rooms.length) list.append(node("p","暂无会话","side-empty"));
@@ -540,7 +547,9 @@ function drawFeed(room, sender, owner) {
   feedSignature = signature;
   feed.dataset.room = selected;
   feed.replaceChildren();
-  if (room) {
+  if (room?.side === "agent") {
+    for (const message of events) bubble(feed,room.person,"agent",message.text,false,message.at);
+  } else if (room) {
     bubble(feed,sender,"human",room.body,room.side === "sent");
     for (const e of events) {
       if (e.speaker === "system") { feed.append(node("div",e.text,"system")); continue; }
@@ -574,6 +583,7 @@ function drawFeed(room, sender, owner) {
   if (stick || pending) feed.scrollTop = feed.scrollHeight;
 }
 function route(row) {
+  if (row?.side === "agent") return null;
   if (!row) {
     if (draft().investor && snapshot.participant_role !== "founder") return null;
     return draft().discovery_match_id || draft().investor || snapshot.peer ? {op:"send", label:"新邀约"} : null;
@@ -597,15 +607,19 @@ function render() {
   const row = active();
   const owner = row?.side === "inbox" ? snapshot.name : row?.person || draft().discovery_name || draft().investor?.name || snapshot.peer;
   const sender = row?.side === "inbox" ? row.person : snapshot.name;
-  el("room-title").textContent = row ? row.body : "新邀约";
-  el("room-state").hidden = !row;
+  const privateRoom = row?.side === "agent";
+  el("room-title").textContent = row?.title || (row ? row.body : "新邀约");
+  el("room-state").hidden = !row || privateRoom;
   el("room-state").textContent = row?.state || "";
-  el("members").textContent = owner ? sender+"（真人） · "+owner+"（真人） · "+owner+"的 AI 代理人" : "";
+  el("members").textContent = privateRoom ? snapshot.name + " · 我的 Agent（仅自己可见）" :
+    owner ? sender+"（真人） · "+owner+"（真人） · "+owner+"的 AI 代理人" : "";
   const project = projectById(row?.project_id);
   el("edit-project").hidden = row?.side !== "inbox";
   el("edit-project").textContent = project ? "所属项目 · "+project.name : "选择所属项目";
   el("edit-project").disabled = busy;
   drawFeed(row, sender, owner);
+  el("form").parentElement.hidden = privateRoom;
+  if (privateRoom) return;
   const tools = el("tools");
   tools.replaceChildren();
   const add = (label, op, payload, style) => tools.append(button(label,
