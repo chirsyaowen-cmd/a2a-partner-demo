@@ -12,8 +12,8 @@ def append(db, task, key, speaker, text, *, legacy=False):
                   VALUES(?,?,?,?,?)""", (task, key, speaker, text, at))
 
 
-def begin_input(db, task, key, body):
-    """在等待模型前记录真人发言，保证中途加入的本人消息顺序正确。"""
+def begin_input(db, task, key, body, *, speaker="sender"):
+    """先保存发言及其作者，再等待模型处理。"""
     db.execute("BEGIN IMMEDIATE")
     row = db.execute("SELECT json_extract(status,'$.state') FROM tasks WHERE id=?", (task,)).fetchone()
     if not row or row[0] != "TASK_STATE_INPUT_REQUIRED":
@@ -21,7 +21,7 @@ def begin_input(db, task, key, body):
     old = db.execute("SELECT text FROM chat_messages WHERE task=? AND event=?", (task,key)).fetchone()
     if old and old[0] != body:
         raise ValueError("不能替换已经发出的消息。")
-    append(db, task, key, "sender", body)
+    append(db, task, key, speaker, body)
     return True
 
 

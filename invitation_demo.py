@@ -78,12 +78,14 @@ async def peer_client(base_url, token=None, skill=SKILL, *, receipt=None):
             await client.close()
 
 
-async def deliver(client, body, invite_id, sender=None, *, recipient_scope=None):
+async def deliver(client, body, invite_id, sender=None, *, recipient_scope=None, funding=False):
     message = new_text_message(body, role=Role.ROLE_USER, context_id=invite_id)
     if sender:
         message.metadata.update({"sender": sender})
     if recipient_scope:
         message.metadata.update({"recipient_scope": recipient_scope})
+    if funding:
+        message.metadata.update({"funding_screening": True})
     async for event in client.send_message(SendMessageRequest(message=message)):
         if event.HasField("task") and event.task.status.state in STATUS_TEXT:
             return event.task
@@ -127,6 +129,11 @@ class InvitationHandler(DefaultRequestHandler):
         task.metadata.update({"messages": chat_history.messages(self.data, task.id),
                               "clarifications": clarifications.thread(self.data, task.id),
                               "reception": reception.turns(self.data, task.id)})
+        if self.screening_enabled and task.status.state == WAITING:
+            with clarifications.database(self.data) as db:
+                review = reception.assessment(db, task.id)
+            if review and review["status"] == "ask":
+                task.metadata.update({"screening_question": review["reason"]})
         self.check_invitation(params.id)
         return task
 
@@ -170,7 +177,9 @@ class InvitationHandler(DefaultRequestHandler):
                         raise ValueError("这封邀约已经由本人决定。")
                     async with self.turn_locks.setdefault(task.id, asyncio.Lock()):
                         await asyncio.to_thread(reception.receive, self.data, task.id, message.message_id,
-                                                get_message_text(message), self.name, dict(message.metadata).get("reply_to"))
+                                                get_message_text(message), self.name, dict(message.metadata).get("reply_to"),
+                                                funding=self.screening_enabled,
+                                                speaker="sender_agent" if dict(message.metadata).get("agent_answer") is True else "sender")
                 else:
                     await asyncio.to_thread(clarifications.record_question, self.data, task.id,
                                             message.message_id, get_message_text(message))
@@ -206,7 +215,8 @@ class InvitationHandler(DefaultRequestHandler):
                     raise InvalidParamsError(message=str(exc)) from exc
             async with self.turn_locks.setdefault(task.id, asyncio.Lock()):
                 await asyncio.to_thread(reception.receive, self.data, task.id, "opening",
-                                        get_message_text(message), self.name)
+                                        get_message_text(message), self.name,
+                                        funding=self.screening_enabled and dict(task.history[0].metadata).get("funding_screening") is True)
         return await self.on_get_task(GetTaskRequest(id=task.id), context)
 
 

@@ -170,11 +170,12 @@ def save_settings(db, project_id, data):
 
 
 def request(db, channel, conversation, message, question):
-    receipt_channel, receipt_id = ("discovery", message) if channel == "discovery" else ("invitation", conversation)
-    if receipt_channel == "invitation" and not incoming_receipt.get():
-        raise ValueError("请从发起本次邀约的工作台提问。")
-    if not db.execute("SELECT 1 FROM peer_receipts WHERE channel=? AND context=?", (receipt_channel, receipt_id)).fetchone():
-        raise ValueError("客户名授权需要本次对话的回执凭据。请从支持按次授权的工作台重新提问。")
+    if channel != "screening":
+        receipt_channel, receipt_id = ("discovery", message) if channel == "discovery" else ("invitation", conversation)
+        if receipt_channel == "invitation" and not incoming_receipt.get():
+            raise ValueError("请从发起本次邀约的工作台提问。")
+        if not db.execute("SELECT 1 FROM peer_receipts WHERE channel=? AND context=?", (receipt_channel, receipt_id)).fetchone():
+            raise ValueError("客户名授权需要本次对话的回执凭据。请从支持按次授权的工作台重新提问。")
     db.execute("""INSERT OR IGNORE INTO disclosure_requests(id,channel,conversation,message,question)
                   VALUES(?,?,?,?,?)""", (str(uuid4()), channel, conversation, message, question))
     return db.execute("""SELECT * FROM disclosure_requests WHERE channel=? AND conversation=? AND message=?""",
@@ -198,7 +199,17 @@ def owner_cards(db, inbox):
     cards = []
     project_names = {}
     for row in db.execute("SELECT * FROM disclosure_requests ORDER BY decision IS NULL DESC, rowid DESC"):
-        if row["channel"] == "discovery":
+        awaiting_delivery = False
+        if row["channel"] == "screening":
+            target = db.execute("""SELECT peer_name,peer_url,owner_scope,processed_screening_question FROM outgoing.sent
+                                   WHERE id=? AND task_id=?""", (row["conversation"], row["message"])).fetchone()
+            if not target:
+                continue
+            peer = target["peer_name"] or target["peer_url"]
+            scope = target["owner_scope"] or ""
+            project_id = scope[8:] if scope.startswith("project:") else None
+            awaiting_delivery = bool(row["decision"] and target["processed_screening_question"] != row["question"])
+        elif row["channel"] == "discovery":
             target = db.execute("""SELECT peer_name,scope FROM discovery_questions WHERE direction='in'
                                    AND id=? AND peer_id=?""", (row["message"], row["conversation"])).fetchone()
             if not target:
@@ -218,7 +229,8 @@ def owner_cards(db, inbox):
         can_suggest = len(options) == 1 and (named or not guess)
         preview = f"{options[0]}正在参与试点。" if can_suggest else ""
         cards.append(dict(id=row["id"], peer=peer, project_id=project_id, question=row["question"],
-                          preview=preview, names=options, decision=row["decision"], reply=row["reply"]))
+                          preview=preview, names=options, decision=row["decision"], reply=row["reply"],
+                          awaiting_delivery=awaiting_delivery))
     return cards
 
 
@@ -234,10 +246,17 @@ def decide(db, key, payload):
         raise ValueError("本机没有这条授权请求。")
     if row["decision"]:
         if (decision, reply) == (row["decision"], row["reply"]):
-            return
+            return row["conversation"] if row["channel"] == "screening" else None
         raise ValueError("这条授权已经处理。")
     task, msg = row["conversation"], row["message"]
-    if row["channel"] == "discovery":
+    if row["channel"] == "screening":
+        target = db.execute("SELECT owner_scope FROM outgoing.sent WHERE id=? AND task_id=?",
+                            (task, msg)).fetchone()
+        project_scope = "project:" + payload["project_id"] if payload.get("project_id") else None
+        current_scope = target[0] if target and (target[0] or "").startswith("project:") else None
+        if not target or current_scope != project_scope:
+            raise ValueError("授权范围已变化，请刷新。")
+    elif row["channel"] == "discovery":
         target = db.execute("""SELECT q.scope FROM discovery_questions q JOIN discovery_settings s USING(scope)
             WHERE direction='in' AND q.id=? AND q.peer_id=? AND q.question=? AND s.enabled AND s.published""",
             (msg, task, row["question"])).fetchone()
@@ -258,3 +277,4 @@ def decide(db, key, payload):
                 raise ValueError("原问题已变化，请刷新。")
         chat_history.append(db, task, "disclosure:" + key, "agent", reply)
     db.execute("UPDATE disclosure_requests SET decision=?,reply=? WHERE id=?", (decision, reply, key))
+    return task if row["channel"] == "screening" else None

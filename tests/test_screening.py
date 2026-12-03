@@ -1,14 +1,148 @@
 import tempfile
 import unittest
+import json
 from contextlib import AsyncExitStack
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
 import httpx
+import knowledge
+from quality_fixtures import inspect_accepted
 
 from partner_web import Instance, workspace
 from screening import SKILL
+
+
+class InvitationScreeningTest(unittest.IsolatedAsyncioTestCase):
+    question = "试点客户已经付费了吗？"
+    paid = "三家试点客户都已实际付款。"
+    body = "我们正在做工业软件试点，希望约一次交流。"
+
+    async def asyncSetUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        urls = ["http://founder.test", "http://investor.test"]
+        self.configs = [Instance(role, "", url, urls[1-i], root/role, token="shared")
+                        for i, (role, url) in enumerate(zip(("founder","investor"),urls))]
+        self.apps = [workspace(config, 8780+i) for i,config in enumerate(self.configs)]
+        client = httpx.AsyncClient
+        for app in self.apps:
+            await self.enterAsyncContext(app.router.lifespan_context(app))
+        self.a, self.b = [await self.enterAsyncContext(client(base_url=url,
+            transport=httpx.ASGITransport(app=app),headers={"X-Workspace-Action":"1"}))
+            for app,url in zip(self.apps,urls)]
+        self.enterContext(patch("invitation_demo.httpx.AsyncClient", side_effect=lambda **kw:
+            client(transport=httpx.ASGITransport(app=self.apps[1]), **kw)))
+        await self.post(self.a, "role", participant_role="founder")
+        await self.post(self.b, "role", participant_role="investor")
+        self.mandate = "只见已收到客户付款的项目。"
+        await self.post(self.b, "confirm-investor-preference", previous=None, preference=self.mandate, screening_enabled=True)
+        self.model = self.enterContext(patch("screening.model_json"))
+        self.choose = self.enterContext(patch("clarifications.choose_memory", return_value=None))
+        self.enterContext(patch("response_quality.inspect", side_effect=inspect_accepted))
+
+    async def post(self, client, op, **payload):
+        response = await client.post("/workspace/"+op, json=payload)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    async def test_project_agent_answers_and_private_review_survives_replay(self):
+        project_id, other = str(uuid4()), str(uuid4())
+        with knowledge.connection(self.configs[0].data,write=True) as db:
+            for project, content, active in ((project_id,self.paid,0),(other,"其他项目的客户名单",1)):
+                db.execute("""INSERT INTO projects(project_id,version,filename,pages,passages,active,status)
+                    VALUES(?,?,'BP.pdf',1,?,?,'confirmed')""",
+                    (project,str(uuid4()),json.dumps([[1,content]]),active))
+        knowledge.remember(self.configs[0].data, "project:"+project_id, "paid", self.question, self.paid, shared=True)
+        def choose(question, candidates):
+            self.assertEqual(question,self.question)
+            self.assertNotIn("其他项目的客户名单",str(candidates))
+            return next(c["id"] for c in candidates if c["fact"] == self.paid)
+        self.choose.side_effect = choose
+        reason = "已收到三家试点客户付款，符合见面条件。"
+        self.model.side_effect = [dict(status="mismatch",text="没有客户付款。"),
+                                  dict(verdict="missing",question=self.question),
+                                  dict(status="fit",text=reason),dict(verdict="supported",quote=self.paid)]
+        key = str(uuid4())
+        await self.post(self.a, "send", id=key, body=self.body, project_id=project_id)
+        await self.post(self.a, "refresh", id=key)
+        await self.post(self.a, "send", id=key, body=self.body, project_id=project_id)
+        self.assertEqual(self.model.call_count,4)
+        self.assertEqual(self.choose.call_count,1)
+        reply = self.paid
+        self.assertEqual(self.model.call_args.args[1]["项目与对话"],
+                         dict(summary=self.body,question=self.question,answer=reply))
+        sent = (await self.a.get("/workspace")).json()["sent"][0]
+        self.assertNotIn(reason,str(sent))
+        self.assertEqual([(m["speaker"],m["text"]) for m in sent["messages"][:2]],
+                         [("agent",self.question),("sender_agent",reply)])
+        restarted = workspace(self.configs[1],8781)
+        async with restarted.router.lifespan_context(restarted), type(self.b)(
+            base_url=self.configs[1].public_url, transport=httpx.ASGITransport(app=restarted)
+        ) as reader:
+            inbox = (await reader.get("/workspace")).json()["inbox"][0]
+        self.assertEqual(inbox["screening"],dict(status="fit",reason=reason))
+        self.assertEqual(inbox["state"],"等待答复")
+
+    async def test_investor_followup_waits_for_single_use_customer_consent(self):
+        project = str(uuid4())
+        with knowledge.connection(self.configs[0].data, write=True) as db:
+            db.execute("""INSERT INTO projects(project_id,version,filename,pages,passages,active,status)
+                          VALUES(?,?,'工厂试点.pdf',1,?,1,'confirmed')""",
+                       (project, str(uuid4()), json.dumps([[1, "试点客户是甲公司。"]])))
+        await self.post(self.a, "pilot-sharing", id=project, version="", pilot_count=3,
+                        industry="制造业", customer_names="甲公司")
+        self.model.side_effect = [dict(status="ask", text="哪几家在试点？"),
+                                  dict(status="unknown", text="已核对客户，本次仍需确认付款。")]
+        invite = str(uuid4())
+        await self.post(self.a, "send", id=invite, body=self.body, project_id=project)
+        await self.post(self.a, "refresh", id=invite)
+        card, = (await self.a.get("/workspace")).json()["disclosure_cards"]
+        self.assertEqual((card["preview"], card["peer"]), ("甲公司正在参与试点。", self.configs[1].public_url))
+        self.assertNotIn("甲公司", (await self.b.get("/workspace")).text)
+        agreement = dict(id=card["id"], project_id=project, decision="approve", text="甲公司正在试点。")
+        await self.post(self.a, "disclosure-decision", **agreement)
+        await self.post(self.a, "disclosure-decision", **agreement)
+        after = (await self.a.get("/workspace")).json()["disclosure_cards"][0]
+        self.assertFalse(after["awaiting_delivery"])
+        messages = (await self.b.get("/workspace")).json()["inbox"][0]["messages"]
+        self.assertEqual([m["text"] for m in messages if m["speaker"] == "sender_agent"], [agreement["text"]])
+        self.assertEqual(knowledge.facts(self.configs[0].data, "project:"+project), [])
+
+    async def test_handoff_reassesses_owner_answers_and_recovers_model_failure(self):
+        for answer,status in (("只有免费试用，暂时没有收入。","mismatch"),("我还不清楚。","unknown")):
+            with self.subTest(status=status):
+                key = str(uuid4())
+                check = dict(verdict="supported",quote=answer) if status == "mismatch" else dict(verdict="missing",question=self.question)
+                self.model.side_effect = [dict(status="ask",text=self.question),{},dict(status="mismatch",text=answer),check]
+                await self.post(self.a, "send", id=key, body=self.body)
+                await self.post(self.a, "refresh", id=key)
+                sent = next(s for s in (await self.a.get("/workspace")).json()["sent"] if s["id"]==key)
+                async def review():
+                    inbox = (await self.b.get("/workspace")).json()["inbox"]
+                    return next(s["screening"] for s in inbox if s["id"]==sent["task"])
+                self.assertEqual((await review())["status"],"ask")
+                await self.post(self.a, "chat", id=key, qid=str(uuid4()), reply_to="opening", question=answer)
+                self.assertEqual((await review())["status"],"unavailable")
+                await self.post(self.b, "retry-invitation-screening", id=sent["task"])
+                self.assertEqual((await review())["status"],status)
+                self.assertEqual(self.model.call_args.args[1]["项目与对话"]["answer"],answer)
+        self.assertEqual(self.choose.call_count,2)
+
+    async def test_direct_result_and_disabled_screening(self):
+        self.model.side_effect = [dict(status="fit",text="邀约说明了客户实际付款。"),dict(verdict="supported",quote=self.paid)]
+        await self.post(self.a, "send", id=str(uuid4()), body=self.paid)
+        first = (await self.b.get("/workspace")).json()["inbox"][0]
+        self.assertEqual(first["screening"]["status"],"fit")
+        self.choose.assert_not_called()
+        await self.post(self.b, "confirm-investor-preference", preference=self.mandate, previous=self.mandate,
+                        previous_enabled=True,screening_enabled=False)
+        with patch("reception.propose",return_value={"action":"handoff","text":"收到邀约。"}):
+            await self.post(self.a, "send", id=str(uuid4()), body=self.body)
+        inbox = (await self.b.get("/workspace")).json()["inbox"]
+        self.assertEqual(len(inbox),2)
+        self.assertTrue(all(item["screening"] is None for item in inbox))
+        self.assertEqual(self.model.call_count,2)
 
 
 class ScreeningTest(unittest.IsolatedAsyncioTestCase):

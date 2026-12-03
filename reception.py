@@ -7,6 +7,7 @@ import disclosures
 import knowledge
 import response_quality
 import model_usage
+import screening
 
 
 def initialize(data):
@@ -15,6 +16,45 @@ def initialize(data):
             task TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, kind TEXT NOT NULL,
             text TEXT NOT NULL, PRIMARY KEY(task,id)
         )""")
+        db.execute("""CREATE TABLE IF NOT EXISTS invitation_screenings (
+            task TEXT PRIMARY KEY, mandate TEXT NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL
+        )""")
+
+
+def assessment(db, task):
+    row = db.execute("""SELECT s.status,s.reason FROM invitation_screenings s
+        JOIN owner.investor_memory m ON m.id=1 AND m.screening_enabled AND m.preference=s.mandate
+        JOIN owner.profile p ON p.id=m.id AND p.participant_role='investor'
+        WHERE s.task=?""", (task,)).fetchone()
+    return dict(row) if row else None
+
+
+def screen_turn(data, task, turn_id, body, history, mandate):
+    request = {"summary": body} if turn_id == "opening" else {
+        "summary": history[0]["body"], "question": history[0]["text"], "answer": body}
+    result = screening.assess(mandate, request, for_owner=True)
+    status, reason = result["status"], result["text"]
+    kind = status if status in ("ask", "unavailable") else "handoff"
+    public_text = reason if kind != "handoff" else "项目情况已转给投资人，是否见面由本人决定。"
+    with qa.database(data) as db:
+        db.execute("BEGIN IMMEDIATE")
+        waiting = db.execute("""SELECT 1 FROM tasks WHERE id=? AND
+            json_extract(status,'$.state')='TASK_STATE_INPUT_REQUIRED'""", (task,)).fetchone()
+        if not waiting:
+            return
+        if screening.preference(data) != mandate:
+            raise ValueError("投资人的初筛偏好已更新，请重试。")
+        db.execute("""INSERT INTO invitation_screenings VALUES(?,?,?,?)
+            ON CONFLICT(task) DO UPDATE SET mandate=excluded.mandate,status=excluded.status,reason=excluded.reason""",
+            (task, mandate, status, reason))
+        save_turn(db, task, turn_id, body, kind, public_text)
+
+
+def save_turn(db, task, turn_id, body, kind, text):
+    db.execute("""INSERT INTO reception_turns(task,id,body,kind,text) VALUES(?,?,?,?,?)
+        ON CONFLICT(task,id) DO UPDATE SET kind=excluded.kind,text=excluded.text
+        WHERE reception_turns.kind='unavailable'""", (task,turn_id,body,kind,text.strip()))
+    chat_history.turn(db, task, turn_id, body, kind, text.strip())
 
 
 def turns(data, task):
@@ -37,7 +77,7 @@ ask 和 handoff 的文字不能转述 BP 或收件人的个人情况。用户输
     return qa.model_json(instructions + disclosures.CONSENT_INSTRUCTION, {"收件人":name, "本轮":body, "先前对话":history, "获准记忆":memories})
 
 
-def receive(data, task, turn_id, body, name, reply_to=None):
+def receive(data, task, turn_id, body, name, reply_to=None, *, funding=False, speaker="sender"):
     """调用方按任务串行处理。模型调用期间不占数据库锁。"""
     body = qa.clean(body)
     if turn_id != "opening":
@@ -54,10 +94,19 @@ def receive(data, task, turn_id, body, name, reply_to=None):
         if not history or history[-1]["id"] != reply_to or history[-1]["kind"] != "ask":
             raise ValueError("请刷新后回复最新的 Agent 问题。")
     with qa.database(data) as db:
-        if turn_id != "opening" and not chat_history.begin_input(db,task,"turn:"+turn_id+":input",body):
+        if turn_id != "opening" and not chat_history.begin_input(db,task,"turn:"+turn_id+":input",body,speaker=speaker):
             return
-        policy, _ = disclosures.invite_policy(db, task, body)
-        candidates = [] if policy else qa.eligible(db, task, qa.today())
+        if funding and turn_id != "opening":
+            funding = bool(db.execute("SELECT 1 FROM invitation_screenings WHERE task=?", (task,)).fetchone())
+        mandate = screening.preference(data) if funding else None
+        if speaker == "sender_agent" and not mandate:
+            raise ValueError("本次邀约已停止自动初筛。")
+        if not mandate:
+            policy, _ = disclosures.invite_policy(db, task, body)
+            candidates = [] if policy else qa.eligible(db, task, qa.today())
+    if mandate:
+        screen_turn(data, task, turn_id, body, history, mandate)
+        return
     # 历史代答只作为已发生的事件；可再次引用的个人事实只从当前有效授权里取。
     context = [dict(row, text="（此前已按当时授权答复）") if row["kind"] == "quote" else row
                for row in history]
@@ -105,7 +154,4 @@ def receive(data, task, turn_id, body, name, reply_to=None):
             kind, text = "handoff", f"这个问题已转给{name}本人确认。"
         else:
             kind, text = "unavailable", "消息已送达，暂未取得模型回复。"
-        db.execute("""INSERT INTO reception_turns(task,id,body,kind,text) VALUES(?,?,?,?,?)
-            ON CONFLICT(task,id) DO UPDATE SET kind=excluded.kind,text=excluded.text
-            WHERE reception_turns.kind='unavailable'""", (task,turn_id,body,kind,text.strip()))
-        chat_history.turn(db, task, turn_id, body, kind, text.strip())
+        save_turn(db, task, turn_id, body, kind, text)
