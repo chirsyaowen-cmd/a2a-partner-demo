@@ -104,10 +104,16 @@ dialog input:not([type=checkbox]):not([type=radio]), dialog select { width:100%;
 #role-options label { cursor:pointer; padding:6px 0; }
 #role-options input { accent-color:var(--forest); }
 #role-notice { color:#a5452d; font-size:13px; }
+#preference-dialog textarea { margin-top:6px; }
+#preference-text:read-only { background:#f6f8f3; }
+#preference-notice { color:#a5452d; font-size:13px; }
 dialog .controls { justify-content:flex-end; margin-top:12px; }
 [hidden] { display:none!important; }
 @media(max-width:720px) {
   .top-inner { width:94%; min-height:50px; }
+  .identity { min-width:0; }
+  #owner { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .brand { flex-shrink:0; }
   .workspace { margin:0; width:100%; height:calc(100dvh - 51px); min-height:0; border:0; border-radius:0; display:flex; position:relative; }
   .sidebar { display:none; position:absolute; inset:0 12% 0 0; z-index:2; box-shadow:8px 0 22px #1d362922; }
   .sidebar.open { display:flex; }

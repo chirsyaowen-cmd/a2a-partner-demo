@@ -60,6 +60,11 @@ def workspace(config, port):
     store = app.state.task_store
     outbox = config.data / "outbox.sqlite"
     profile = config.data / "profile.sqlite"
+    with closing(sqlite3.connect(profile)) as db, db:
+        db.execute("""CREATE TABLE IF NOT EXISTS investor_memory (
+            id INTEGER PRIMARY KEY CHECK (id = 1), preference TEXT NOT NULL
+        )""")
+
     with closing(sqlite3.connect(outbox)) as db, db:
         db.execute("""CREATE TABLE IF NOT EXISTS sent (
             id TEXT PRIMARY KEY, peer_url TEXT NOT NULL, peer_name TEXT NOT NULL,
@@ -140,11 +145,15 @@ def workspace(config, port):
             with closing(sqlite3.connect(pref_path)) as db:
                 saved = preferences(db, "demo")
         with closing(sqlite3.connect(profile)) as db:
-            row = db.execute("""SELECT participant_role, filename, pages FROM profile
-                                LEFT JOIN business_plan USING(id) WHERE profile.id=1""").fetchone()
+            db.row_factory = sqlite3.Row
+            row = db.execute("""SELECT participant_role, preference, filename, pages FROM profile
+                LEFT JOIN investor_memory ON investor_memory.id = profile.id AND participant_role = 'investor'
+                LEFT JOIN business_plan ON business_plan.id = profile.id AND participant_role = 'founder'
+                WHERE profile.id = 1""").fetchone()
         return JSONResponse(dict(name=config.name, peer=config.peer_name, sent=sent, inbox=inbox,
-                                 participant_role=row[0] if row else None,
-                                 bp=dict(filename=row[1], pages=row[2]) if row and row[0] == "founder" and row[1] else None,
+                                 participant_role=row["participant_role"] if row else None,
+                                 investor_preference=row["preference"] if row else None,
+                                 bp=dict(filename=row["filename"], pages=row["pages"]) if row and row["filename"] else None,
                                  conditions="，".join(f"{LABELS[k]}：{saved[k]}" for k in LABELS if k in saved)))
 
     bp_upload_slot = asyncio.Semaphore(1)
@@ -168,6 +177,22 @@ def workspace(config, port):
                         ON CONFLICT(id) DO UPDATE SET participant_role = excluded.participant_role""",
                         (participant_role,))
                 return JSONResponse({"participant_role": participant_role})
+            if op == "confirm-investor-preference":
+                preference = clarifications.clean(payload.get("preference"))
+                if "previous" not in payload:
+                    raise ValueError("请先查看当前偏好。")
+                with closing(sqlite3.connect(profile)) as db, db:
+                    db.execute("BEGIN IMMEDIATE")
+                    role = db.execute("SELECT participant_role FROM profile WHERE id = 1").fetchone()
+                    if role != ("investor",):
+                        return JSONResponse({"error": "请先选择投资人身份。"}, 403)
+                    row = db.execute("SELECT preference FROM investor_memory WHERE id = 1").fetchone()
+                    current = row[0] if row else None
+                    if current != preference and current != payload["previous"]:
+                        return JSONResponse({"error": "投资偏好已更新，请重新打开并核对。"}, 409)
+                    db.execute("""INSERT INTO investor_memory (id, preference) VALUES (1, ?)
+                        ON CONFLICT(id) DO UPDATE SET preference = excluded.preference""", (preference,))
+                return JSONResponse({"investor_preference": preference})
             key = str(UUID(str(payload.get("id", ""))))
             if op == "say":
                 msg_id = str(UUID(str(payload.get("qid", ""))))
