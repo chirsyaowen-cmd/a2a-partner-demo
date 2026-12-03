@@ -1,5 +1,6 @@
 """两个本机进程，通过 A2A 发送和接收第一条合作邀约。"""
 import argparse
+import json
 import asyncio
 import os
 import sqlite3
@@ -31,6 +32,7 @@ from starlette.applications import Starlette
 
 import clarifications
 import reception
+import screening
 import chat_history
 from memory_demo import LABELS, ROOT, preferences
 
@@ -48,11 +50,13 @@ def describe_state(state, name):
 
 
 @asynccontextmanager
-async def peer_client(base_url, token=None):
+async def peer_client(base_url, token=None, skill=SKILL):
     """根据对方公布的能力卡连接同一站点上的 A2A 接口。"""
     async with httpx.AsyncClient(trust_env=False, timeout=15) as http:
         card = await A2ACardResolver(http, base_url).get_agent_card()
-        if not any(skill.id == SKILL for skill in card.skills):
+        if skill == screening.SKILL and not any(s.id == skill for s in card.skills):
+            raise ValueError("对方目前未开放融资初筛。")
+        if skill and not any(s.id == skill for s in card.skills):
             raise ValueError("对方的能力卡未声明可以接收合作邀约。")
         expected = base_url.rstrip("/") + "/a2a"
         matches = [i for i in card.supported_interfaces if i.protocol_binding == "JSONRPC" and i.url == expected and i.protocol_version == "1.0"]
@@ -96,8 +100,9 @@ class CandidateAgent(AgentExecutor):
 class InvitationHandler(DefaultRequestHandler):
     """本机单进程收件箱。一个邀约号对应一个 A2A 上下文和一条任务。"""
 
-    def __init__(self, data, name, **kwargs):
+    def __init__(self, data, name, screening_enabled=False, **kwargs):
         super().__init__(**kwargs)
+        self.screening_enabled = screening_enabled
         self.data = data
         self.name = name
         self.turn_locks = WeakValueDictionary()
@@ -112,6 +117,18 @@ class InvitationHandler(DefaultRequestHandler):
 
     async def on_message_send(self, params, context):
         message = params.message
+        if dict(message.metadata).get("kind") == screening.SKILL:
+            if not self.screening_enabled or message.task_id or message.role != Role.ROLE_USER:
+                raise InvalidParamsError(message="此请求不支持融资初筛。")
+            try:
+                payload = json.loads(get_message_text(message))
+                if not isinstance(payload, dict):
+                    raise ValueError("项目摘要格式有误。")
+                result = await asyncio.to_thread(screening.evaluate, self.data, payload)
+            except ValueError as exc:
+                raise InvalidParamsError(message=str(exc)) from exc
+            return new_text_message(json.dumps(result, ensure_ascii=False), role=Role.ROLE_AGENT,
+                                    context_id=message.context_id)
         if message.task_id:
             task = await self.task_store.get(message.task_id, context)
             if task is None:
@@ -153,7 +170,7 @@ class InvitationHandler(DefaultRequestHandler):
         return await self.on_get_task(GetTaskRequest(id=task.id), context)
 
 
-def candidate_app(data, port, *, name="小林", public_url=None):
+def candidate_app(data, port, *, name="小林", public_url=None, screening_enabled=False):
     public_url = (public_url or f"http://127.0.0.1:{port}").rstrip("/")
     data.mkdir(parents=True, exist_ok=True)
     clarifications.initialize(data)
@@ -172,7 +189,7 @@ def candidate_app(data, port, *, name="小林", public_url=None):
         )],
     )
     handler = InvitationHandler(
-        data=data, name=name, agent_executor=CandidateAgent(), task_store=store, agent_card=card)
+        data=data, name=name, screening_enabled=screening_enabled, agent_executor=CandidateAgent(), task_store=store, agent_card=card)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -183,8 +200,17 @@ def candidate_app(data, port, *, name="小林", public_url=None):
             await handler.aclose()
             await engine.dispose()
 
+    async def public_card(base):
+        if not screening_enabled or not screening.preference(data):
+            return base
+        advertised = AgentCard()
+        advertised.CopyFrom(base)
+        advertised.skills.add(id=screening.SKILL, name="融资初筛", description="根据当前委托核对项目摘要，可追问一次",
+                              tags=["融资初筛"])
+        return advertised
+
     app = Starlette(routes=[
-        *create_agent_card_routes(card), *
+        *create_agent_card_routes(card, card_modifier=public_card), *
         create_jsonrpc_routes(handler, rpc_url="/a2a"),
     ], lifespan=lifespan)
     app.state.task_store = store

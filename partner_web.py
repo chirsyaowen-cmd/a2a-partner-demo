@@ -20,6 +20,7 @@ from a2a.types import GetTaskRequest, ListTasksRequest, Role, SendMessageRequest
 from a2a.helpers import get_message_text, new_text_message
 from google.protobuf.json_format import MessageToDict
 
+import screening
 import investor_search
 import business_plan
 import project_introduction
@@ -59,7 +60,7 @@ def origin(value):
 
 
 def workspace(config, port):
-    app = candidate_app(config.data, port, name=config.name, public_url=config.public_url)
+    app = candidate_app(config.data, port, name=config.name, public_url=config.public_url, screening_enabled=True)
     store = app.state.task_store
     outbox = config.data / "outbox.sqlite"
     profile = config.data / "profile.sqlite"
@@ -67,6 +68,9 @@ def workspace(config, port):
         db.execute("""CREATE TABLE IF NOT EXISTS investor_memory (
             id INTEGER PRIMARY KEY CHECK (id = 1), preference TEXT NOT NULL
         )""")
+
+        if "screening_enabled" not in {r[1] for r in db.execute("PRAGMA table_info(investor_memory)")}:
+            db.execute("ALTER TABLE investor_memory ADD COLUMN screening_enabled INTEGER NOT NULL DEFAULT 0")
 
     with closing(sqlite3.connect(outbox)) as db, db:
         db.execute("""CREATE TABLE IF NOT EXISTS sent (
@@ -152,7 +156,7 @@ def workspace(config, port):
                 saved = preferences(db, "demo")
         with closing(sqlite3.connect(profile)) as db:
             db.row_factory = sqlite3.Row
-            row = db.execute("""SELECT participant_role, investor_memory.preference, filename, pages FROM profile
+            row = db.execute("""SELECT participant_role, investor_memory.preference, screening_enabled, filename, pages FROM profile
                 LEFT JOIN investor_memory ON investor_memory.id = profile.id AND participant_role = 'investor'
                 LEFT JOIN projects ON active = 1 AND participant_role = 'founder'
                 WHERE profile.id = 1""").fetchone()
@@ -160,6 +164,7 @@ def workspace(config, port):
         return JSONResponse(dict(name=config.name, peer=config.peer_name, sent=sent, inbox=inbox,
                                  participant_role=row["participant_role"] if row else None, projects=projects,
                                  investor_options=investor_search.OPTIONS if row and row["participant_role"] == "founder" else {},
+                                 screening_enabled=bool(row and row["screening_enabled"]),
                                  investor_preference=row["preference"] if row else None,
                                  bp=dict(filename=row["filename"], pages=row["pages"]) if row and row["filename"] else None,
                                  conditions="，".join(f"{LABELS[k]}：{saved[k]}" for k in LABELS if k in saved)))
@@ -179,6 +184,15 @@ def workspace(config, port):
                 # 已保存的材料仍可引用。工作台可从当前版本重试生成。
                 pass
             return JSONResponse(bp, headers={"X-Project-Id": project_id})
+
+    async def discover(person):
+        if not person["reachable"]:
+            return
+        try:
+            async with asyncio.timeout(3), peer_client(config.investor_endpoints[person["id"]], skill=None) as (card, _):
+                person["can_screen"] = any(skill.id == screening.SKILL for skill in card.skills)
+        except (TimeoutError, ValueError, A2AError, httpx.HTTPError):
+            person["card_unavailable"] = True
 
     async def action(request):
         op = request.path_params["op"]
@@ -204,15 +218,23 @@ def workspace(config, port):
                     role = db.execute("SELECT participant_role FROM profile WHERE id = 1").fetchone()
                     if role != ("investor",):
                         return JSONResponse({"error": "请先选择投资人身份。"}, 403)
-                    row = db.execute("SELECT preference FROM investor_memory WHERE id = 1").fetchone()
+                    row = db.execute("SELECT preference, screening_enabled FROM investor_memory WHERE id = 1").fetchone()
                     current = row[0] if row else None
                     if current != preference and current != payload["previous"]:
                         return JSONResponse({"error": "投资偏好已更新，请重新打开并核对。"}, 409)
-                    db.execute("""INSERT INTO investor_memory (id, preference) VALUES (1, ?)
-                        ON CONFLICT(id) DO UPDATE SET preference = excluded.preference""", (preference,))
-                return JSONResponse({"investor_preference": preference})
+                    enabled = payload.get("screening_enabled", False)
+                    if type(enabled) is not bool:
+                        raise ValueError("请核对初筛授权。")
+                    current_enabled = bool(row and row[1])
+                    if (enabled != current_enabled and
+                            payload.get("previous_enabled", False) != current_enabled):
+                        return JSONResponse({"error": "初筛授权已更新，请重新打开并核对。"}, 409)
+                    db.execute("""INSERT INTO investor_memory (id, preference, screening_enabled) VALUES (1, ?, ?)
+                        ON CONFLICT(id) DO UPDATE SET preference = excluded.preference, screening_enabled = excluded.screening_enabled""",
+                               (preference, enabled))
+                return JSONResponse({"investor_preference": preference, "screening_enabled": enabled})
             investor_id = payload.get("investor_id")
-            if op in ("investor-criteria", "find-investors") or (op == "send" and investor_id is not None):
+            if op in ("investor-criteria", "find-investors", "investor-directory", "screen") or (op == "send" and investor_id is not None):
                 with closing(sqlite3.connect(profile)) as db:
                     if not business_plan.is_founder(db):
                         return JSONResponse({"error": "请先选择创业者身份。"}, 403)
@@ -228,8 +250,21 @@ def workspace(config, port):
                             raise ValueError("请重新选择已确认介绍的项目。")
                 if op == "investor-criteria":
                     return JSONResponse(await asyncio.to_thread(investor_search.suggest, *project))
-                if op == "find-investors":
+                if op == "screen":
+                    url = config.investor_endpoints.get(investor_id)
+                    if not url:
+                        raise ValueError("请先选择已配置地址的投资人。")
+                    request_brief = screening.brief(payload)
+                    context_id = str(UUID(str(payload.get("id", ""))))
+                    async with peer_client(url, config.token, skill=screening.SKILL) as (_, client):
+                        return JSONResponse(await screening.screen_project(client, request_brief, context_id))
+                if op == "investor-directory":
+                    matches = [dict(id=p["id"], name=p["name"], preference=p["preference"], reasons=[],
+                                    reachable=p["id"] in config.investor_endpoints) for p in investor_search.PROFILES]
+                elif op == "find-investors":
                     matches = investor_search.search(payload.get("criteria"), config.investor_endpoints)
+                if op in ("find-investors", "investor-directory"):
+                    await asyncio.gather(*(discover(person) for person in matches))
                     return JSONResponse({"matches": matches})
             key = str(UUID(str(payload.get("id", ""))))
             if op in ("intro-generate", "intro-answer", "intro-confirm"):
@@ -359,6 +394,8 @@ def workspace(config, port):
                                   AND author='unconfirmed'""", (key, qid))
             return JSONResponse({"error":str(exc)}, 409)
         except (A2AError, httpx.HTTPError):
+            if op == "screen":
+                return JSONResponse({"error": "未取得初筛答复，请检查投资人工作台后重试。"}, 502)
             return JSONResponse({"error": "暂未取得对方回执。请检查对方服务和连接配置，再从发件箱重试。"}, 502)
 
     app.add_middleware(BaseHTTPMiddleware, dispatch=check_access)
