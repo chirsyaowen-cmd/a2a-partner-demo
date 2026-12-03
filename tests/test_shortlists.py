@@ -1,3 +1,4 @@
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -59,57 +60,119 @@ class ShortlistsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res.status_code, 200, res.text)
         return res.json()
 
-    async def get(self, name, scope):
-        res = await self.clients[name].get("/workspace/shortlist", params={"scope":scope})
-        self.assertEqual(res.status_code, 200)
-        return res.json()
+    async def test_private_chat_edits_both_sides_and_keeps_unchanged_conditions(self):
+        import discovery_store
+        import model_usage
 
-    async def test_two_sided_lists_priority_reversal_and_manual_order(self):
+        def model(data, purpose, instructions, payload, **kwargs):
+            if purpose == "私聊修改筛选条件":
+                text = payload["本人原话"]
+                if "再说清楚" in text:
+                    return dict(action="clarify", question="你指的是投资经验，还是工厂引荐？")
+                if "种子轮不变" in text:
+                    return dict(action="edit", prefer=[PILOT])
+                if "工厂付费" in text:
+                    return dict(action="edit", prefer=[PAID])
+                return dict(action="edit", require=["只投种子轮"], prefer=[FUNDRAISE])
+            self.assertEqual(purpose, "discovery-match")
+            rules = payload["私聊条件"]
+            tags = payload["对方明确条件"]
+            if "种子轮" not in tags.get("融资阶段", []):
+                return dict(status="mismatch", reason="对方没有确认投种子轮。")
+            sources = {PILOT: "引荐工厂试点客户" if "引荐工厂试点客户" in tags.get("资源支持", []) else "",
+                       FUNDRAISE: FUNDRAISE if FUNDRAISE in tags.get("资源支持", []) else "",
+                       PAID: "已有两家工厂付费。" if "两家工厂付费" in payload["项目或投资人公开摘要"] else ""}
+            return dict(status="fit", reason="融资阶段相符。", priority_quotes=[sources[v] for v in rules["priorities"]])
+
+        async def turn(name, scope, text, key=None):
+            return await self.post(name, "owner-chat", scope=scope, id=key or str(uuid4()), body=text)
+
+        async def messages(name, scope):
+            snapshot = (await self.clients[name].get("/workspace")).json()
+            return next(room["messages"] for room in snapshot["recommendations"] if room["scope"] == scope)
+
         scope = self.projects[0]
-        must = ["stages:种子轮", "sectors:工业 AI"]
-        wants = ["support:"+PILOT, "support:"+FUNDRAISE]
-        result = await self.post("founder", "shortlist", scope=scope, required=must, priorities=wants, revision=0)
-        self.assertEqual([r["name"] for r in result["eligible"]], ["first","second"])
-        self.assertIn("能帮你找工厂试用", result["eligible"][0]["reason"])
-        self.assertIn("引荐工厂试点客户", result["eligible"][0]["reason"])
-        self.assertEqual([r["name"] for r in result["pending"]], ["unknown"])
-        self.assertEqual([r["name"] for r in result["outside"]], ["late"])
-        self.assertEqual((await self.get("founder", self.projects[1]))["revision"], 0)
+        with patch.object(model_usage, "ask", side_effect=model):
+            await turn("founder", scope, "只找种子轮，先考虑能帮我找下一轮融资的")
+            await self.services["founder"].tick()
+            self.assertIn("1. second", (await messages("founder", scope))[-1]["text"])
+            key = str(uuid4())
+            text = "种子轮不变，现在最需要有人帮我对接工厂试点"
+            await turn("founder", scope, text, key)
+            await self.services["founder"].tick()
+            await turn("founder", scope, text, key)
+            rows = await messages("founder", scope)
+            self.assertEqual([m["text"] for m in rows if m["speaker"] == "owner"].count(text), 1)
+            self.assertIn("只投种子轮", rows[-2]["text"])
+            self.assertIn("1. first", rows[-1]["text"])
+            self.assertIn("引荐工厂试点客户", rows[-1]["text"])
+            self.assertNotIn("late", rows[-1]["text"])
+            await turn("first", "investor", "优先已经有工厂付费的项目")
+            await self.services["first"].tick()
+            self.assertIn("1. 质检", (await messages("first", "investor"))[-1]["text"])
+            await turn("founder", scope, "再说清楚")
+            self.assertIn("投资经验", (await messages("founder", scope))[-1]["text"])
+            new_service = discovery.Discovery(self.services["founder"].config)
+            with discovery_store.database(new_service.data) as db:
+                rules, _ = new_service._chat_context(db, scope)
+                self.assertIn("只投种子轮", rules["required"])
+                self.assertEqual(rules["priorities"], [PILOT, FUNDRAISE])
+                self.assertFalse(db.execute("SELECT 1 FROM owner_chat_rules WHERE scope=?", (self.projects[1],)).fetchone())
+            published = new_service._card(new_service._setting(scope), public=True)
+            self.assertNotIn(text, str(published))
+            self.assertNotIn("priorities", str(published))
+            self.assertEqual((await self.clients["first"].post("/workspace/owner-chat",
+                             json=dict(scope=scope, id=str(uuid4()), body=text))).status_code, 403)
 
-        inv = await self.post("first", "shortlist", scope="investor", required=must, priorities=["progress:"+PAID,"progress:"+TRIAL], revision=0)
-        self.assertEqual([r["name"] for r in inv["eligible"]], ["质检","排产"])
-        self.assertIn("已有两家工厂付费", inv["eligible"][0]["reason"])
-        self.assertNotIn(PAID, inv["eligible"][1]["reason"])
-        for name, listing in [("founder",result), ("first",inv)]:
-            ids = [r["id"] for r in listing["eligible"]]
-            moved = await self.post(name,"shortlist",scope=listing["scope"],manual=ids[::-1],previous=ids,revision=1)
-            self.assertEqual(moved["eligible"][0]["id"], ids[1])
-            self.assertTrue(moved["eligible"][0]["manual"])
-            reopened = discovery.Discovery(self.services[name].config).shortlist(listing["scope"])
-            self.assertEqual(reopened["eligible"][0], moved["eligible"][0])
-            original = await self.post(name,"shortlist",scope=listing["scope"],manual=[],revision=2)
-            self.assertEqual(original["eligible"][0]["id"], ids[0])
-            updated = await self.post(name,"shortlist",scope=listing["scope"],required=must,
-                                      priorities=listing["priorities"][::-1],revision=3)
-            self.assertEqual(updated["eligible"][0]["id"], ids[1])
-            self.assertIn("第 1 优先", updated["eligible"][0]["reason"])
-            self.assertFalse(updated["eligible"][0]["manual"])
-        self.assertEqual((await self.clients["first"].get("/workspace/shortlist",params={"scope":scope})).status_code,403)
-
-    async def test_revocation_and_private_rules(self):
+    @unittest.skipUnless(os.getenv("RUN_LIVE_DEEPSEEK") == "1", "真实模型验证需显式开启")
+    async def test_live_private_chat_changes_first_choice(self):
         scope = self.projects[0]
-        await self.post("founder","shortlist",scope=scope,required=[],priorities=["support:"+PILOT],revision=0)
-        self.assertFalse(any(k in self.services["founder"]._card(
-            self.services["founder"]._live_settings()[0],public=True) for k in ("priorities","required","manual")))
-        l = await self.post("first","shortlist",scope="investor",required=["progress:"+PAID],priorities=[],revision=0)
-        self.assertEqual([r["name"] for r in l["eligible"]], ["质检"])
-        await self.post("founder","discovery-configure",scope=scope,published=False)
-        await self.services["founder"].tick()
-        await self.services["first"].tick()
-        after = await self.get("first","investor")
-        self.assertFalse(after["eligible"])
-        self.assertEqual(len(after["pending"]),1)
-        response = await self.clients["first"].post("/workspace/shortlist",json={
-            "scope":"investor","revision":0,"required":[],"priorities":[]})
-        self.assertEqual(response.status_code,400)
-        self.assertEqual((await self.get("first","investor"))["required"], ["progress:"+PAID])
+        sentences = [
+            ("只找投种子轮的投资人。我最看重能引荐下一轮融资。", "second"),
+            ("种子轮的要求不变，现在我最看重有人引荐工厂试点客户。", "first"),
+        ]
+        for text, first in sentences:
+            await self.post("founder", "owner-chat", scope=scope, id=str(uuid4()), body=text)
+            await self.services["founder"].tick()
+            snapshot = (await self.clients["founder"].get("/workspace")).json()
+            thread = next(r for r in snapshot["recommendations"] if r["scope"] == scope)
+            reply = thread["messages"][-1]["text"]
+            self.assertIn("1. " + first, reply)
+            self.assertNotIn("late。", reply)
+
+    async def test_existing_shortlist_moves_to_chat_with_evidence_and_withdrawal(self):
+        import discovery_store as state
+
+        investor = self.services["first"]
+        with state.database(investor.data) as db:
+            db.execute("INSERT INTO shortlists VALUES(?,?,?,?,1)",
+                       ("investor", state.dump(["stages:种子轮"]), state.dump(["progress:" + PAID]), "[]"))
+        await investor.tick()
+        with state.database(investor.data) as db:
+            rules, _ = investor._chat_context(db, "investor")
+        self.assertIn("种子轮", rules["required"])
+        self.assertEqual(rules["priorities"], [PAID])
+        await self.post("first", "owner-chat", scope="investor", id=str(uuid4()), body="看看推荐")
+        with patch("model_usage.ask", return_value={"status":"fit","reason":"种子轮。","priority_quotes":[""]}):
+            await investor.tick()
+            snap = (await self.clients["first"].get("/workspace")).json()
+            reply = snap["recommendations"][0]["messages"][-1]["text"]
+            self.assertIn("1. 质检", reply)
+            self.assertIn("已有两家工厂付费", reply)
+            await self.post("founder", "discovery-configure", scope=self.projects[0], published=False)
+            await self.services["founder"].tick()
+            await investor.tick()
+            snap = (await self.clients["first"].get("/workspace")).json()
+            self.assertNotIn("质检", snap["recommendations"][0]["messages"][-1]["text"])
+        self.assertEqual((await self.clients["first"].post("/workspace/shortlist",json={})).status_code, 410)
+
+    async def test_plain_priority_commands_reorder_known_public_cards_without_model(self):
+        scope = self.projects[0]
+        with patch("model_usage.ask", return_value={}) as model:
+            for text, expected in [("优先帮我找下一轮融资", "second"), ("优先引荐工厂试点客户", "first")]:
+                await self.post("founder", "owner-chat", scope=scope, id=str(uuid4()), body=text)
+                await self.services["founder"].tick()
+                snap = (await self.clients["founder"].get("/workspace")).json()
+                reply = next(r for r in snap["recommendations"] if r["scope"] == scope)["messages"][-1]["text"]
+                self.assertIn("1. " + expected, reply)
+            self.assertFalse(any(c.args[1] == "私聊修改筛选条件" for c in model.call_args_list))

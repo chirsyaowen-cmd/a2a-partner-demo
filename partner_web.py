@@ -205,6 +205,10 @@ def workspace(config, port):
                 LEFT JOIN projects ON active = 1 AND participant_role = 'founder'
                 WHERE profile.id = 1""").fetchone()
             introductions = project_introduction.projects(db) if row and row["participant_role"] == "founder" else []
+            titles = {r[0]: r[1] for r in db.execute(
+                "SELECT scope,json_extract(info,'$.title') FROM directory_project_info")}
+            for project in introductions:
+                project["display_name"] = titles.get("project:" + project["project_id"]) or project["name"] or project["filename"]
             recommendations = discovery_store.owner_threads(db, row["participant_role"] if row else None)
         return JSONResponse(dict(name=config.name, peer=config.peer_name, sent=sent, inbox=inbox,
                                  participant_role=row["participant_role"] if row else None, projects=introductions, assignment_projects=catalog,
@@ -214,14 +218,6 @@ def workspace(config, port):
                                  discovery_ready=bool(config.directory_url), recommendations=recommendations,
                                  bp=dict(filename=row["filename"], pages=row["pages"]) if row and row["filename"] else None,
                                  conditions="，".join(f"{LABELS[k]}：{saved[k]}" for k in LABELS if k in saved)))
-
-    async def shortlist_snapshot(request):
-        try:
-            return JSONResponse(await asyncio.to_thread(service.shortlist, request.query_params.get("scope")))
-        except PermissionError as exc:
-            return JSONResponse({"error": str(exc)}, 403)
-        except (ValueError, TypeError) as exc:
-            return JSONResponse({"error": str(exc)}, 400)
 
     async def discovery_snapshot(request):
         return JSONResponse(await asyncio.to_thread(service.snapshot))
@@ -264,8 +260,11 @@ def workspace(config, port):
             if op in ("intake-start", "intake-interpret", "intake-confirm"):
                 result = await asyncio.to_thread(service.intake, payload.get("scope"), op.removeprefix("intake-"), payload)
                 return JSONResponse(result)
+            if op == "owner-chat":
+                await asyncio.to_thread(service.owner_turn, payload.get("scope"), payload.get("id"), payload.get("body"))
+                return JSONResponse({})
             if op == "shortlist":
-                return JSONResponse(await asyncio.to_thread(service.shortlist, payload.get("scope"), payload))
+                return JSONResponse({"error": "请在「我的 Agent」私聊中查看推荐或修改条件。"}, 410)
             if op == "discovery-configure":
                 await asyncio.to_thread(service.configure, payload.get("scope"), payload)
                 return JSONResponse({"message": "发现设置已保存，后台将继续处理。"})
@@ -515,7 +514,6 @@ def workspace(config, port):
     app.add_middleware(BaseHTTPMiddleware, dispatch=check_access)
     app.routes.extend([Route("/", home), Route("/workspace", snapshot),
                        Route("/workspace/discovery", discovery_snapshot),
-                       Route("/workspace/shortlist", shortlist_snapshot, methods=["GET"]),
                        Route("/workspace/memories", memories_snapshot),
                        Route("/workspace/bp", upload_bp, methods=["POST"]),
                        Route("/workspace/{op}", action, methods=["POST"])])
