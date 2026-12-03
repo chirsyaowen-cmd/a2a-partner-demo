@@ -1,0 +1,47 @@
+{
+  "fictional": true,
+  "investors": [
+    {
+      "id": "demo-lin-yue",
+      "name": "林玥",
+      "stages": [
+        "种子轮"
+      ],
+      "sectors": [
+        "工业 AI"
+      ],
+      "support": [
+        "引荐工厂试点客户"
+      ],
+      "preference": "我看种子轮工业 AI。团队如果已经在一条产线上验证过效果，我可以帮忙约第二家工厂的生产负责人。"
+    },
+    {
+      "id": "demo-zhou-heng",
+      "name": "周衡",
+      "stages": [
+        "成长期"
+      ],
+      "sectors": [
+        "工业 AI"
+      ],
+      "support": [
+        "拓展制造业大客户"
+      ],
+      "preference": "我只看进入成长期的工业 AI 项目。更关心产品能否从一家工厂复制到多家，以及付费客户是否续约。"
+    },
+    {
+      "id": "demo-shen-ning",
+      "name": "沈宁",
+      "stages": [
+        "种子轮"
+      ],
+      "sectors": [
+        "企业软件"
+      ],
+      "support": [
+        "引荐软件渠道商"
+      ],
+      "preference": "我看种子轮企业软件，尤其是通过渠道销售的订阅产品。我可以引荐软件经销商，一起验证渠道获客成本。"
+    }
+  ]
+}
