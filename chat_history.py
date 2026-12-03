@@ -32,13 +32,13 @@ def turn(db, task, key, body, kind, text, *, legacy=False):
     append(db, task, f"turn:{key}:{speaker}", speaker, text, legacy=legacy)
 
 
-def question(db, task, key, body, agent_answer, *, legacy=False):
+def question(db, task, key, body, agent_answer, *, legacy=False, pending_text="这个问题需要本人确认，我已帮你转达。"):
     append(db, task, f"question:{key}", "sender", body, legacy=legacy)
     if agent_answer:
         append(db, task, f"quote:{key}", "agent", agent_answer, legacy=legacy)
     else:
         append(db, task, f"handoff:{key}", "agent",
-               "这个问题需要本人确认，我已帮你转达。", legacy=legacy)
+               pending_text, legacy=legacy)
 
 
 def initialize(data):

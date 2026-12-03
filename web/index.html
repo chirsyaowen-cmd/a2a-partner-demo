@@ -49,6 +49,14 @@
 <h2 id="bp-title">项目介绍与 BP</h2>
 <label>项目<select id="bp-project"></select></label>
 <button type="button" class="action" id="project-shortlist" hidden>本项目的投资人名单</button>
+<form id="pilot-form" hidden>
+<h3>试点分享权限</h3>
+<label>允许分享的试点数量<input id="pilot-count" type="number" min="0" max="1000000" step="1" placeholder="尚未授权"></label>
+<label>允许分享的行业<input id="pilot-industry" maxlength="120" placeholder="例如：制造业"></label>
+<label>私有试点客户名（每行一家）<textarea id="pilot-names" maxlength="4000" rows="2"></textarea></label>
+<p>客户名每次单独询问你。数量或行业留空，即停止分享该项。</p>
+<button type="submit" class="action">保存试点分享设置</button><p id="pilot-status" role="status"></p>
+</form>
 <section id="intro-panel" hidden>
 <h3 id="intro-state"></h3>
 <label id="intro-editor">介绍正文<textarea id="intro-text" rows="4" maxlength="2000"></textarea></label>
@@ -62,10 +70,10 @@
 </section>
 <form id="bp-form">
 <p id="bp-current"></p>
-<p>上传后，Agent 会用 DeepSeek 整理项目介绍，并可在收到的邀约中引用当前 BP 的原文和页码。</p>
+<p>上传后，Agent 会用 DeepSeek 整理项目介绍，供你核对和编辑。</p>
 <label>选择 PDF（最多 10 MB）<input type="file" id="bp-file" accept="application/pdf,.pdf" required></label>
 <p id="bp-notice" role="status"></p>
-<div class="controls"><button type="button" class="action" id="close-bp">关闭</button><button class="solid" id="save-bp">上传并允许引用</button></div>
+<div class="controls"><button type="button" class="action" id="close-bp">关闭</button><button class="solid" id="save-bp">上传 BP</button></div>
 </form></dialog>
 <dialog id="role-dialog" aria-labelledby="role-question">
 <form id="role-form">

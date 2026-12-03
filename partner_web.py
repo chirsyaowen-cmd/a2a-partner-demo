@@ -30,6 +30,7 @@ import reception
 import chat_history
 import discovery
 import discovery_store
+import disclosures
 import knowledge
 import model_usage
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -181,6 +182,8 @@ def workspace(config, port):
             assignments = dict(db.execute("SELECT task,project_id FROM invitation_projects"))
         for item in inbox:
             item["project_id"] = assignments.get(item["id"])
+        with clarifications.database(config.data) as db:
+            cards = disclosures.owner_cards(db, inbox)
         with closing(sqlite3.connect(outbox)) as db:
             db.row_factory = sqlite3.Row
             sent = [dict(id=r["id"], body=r["body"], person=r["peer_name"],
@@ -205,13 +208,15 @@ def workspace(config, port):
                 LEFT JOIN projects ON active = 1 AND participant_role = 'founder'
                 WHERE profile.id = 1""").fetchone()
             introductions = project_introduction.projects(db) if row and row["participant_role"] == "founder" else []
+            for project in introductions:
+                project["pilot_sharing"] = disclosures.pilot_settings(db,project["project_id"])
             recommendations = discovery_store.owner_threads(db, row["participant_role"] if row else None)
         return JSONResponse(dict(name=config.name, peer=config.peer_name, sent=sent, inbox=inbox,
                                  participant_role=row["participant_role"] if row else None, projects=introductions, assignment_projects=catalog,
                                  investor_options=investor_search.OPTIONS if row and row["participant_role"] == "founder" else {},
                                  screening_enabled=bool(row and row["screening_enabled"]),
                                  investor_preference=row["preference"] if row else None,
-                                 discovery_ready=bool(config.directory_url), recommendations=recommendations,
+                                 discovery_ready=bool(config.directory_url), recommendations=recommendations, disclosure_cards=cards,
                                  bp=dict(filename=row["filename"], pages=row["pages"]) if row and row["filename"] else None,
                                  conditions="，".join(f"{LABELS[k]}：{saved[k]}" for k in LABELS if k in saved)))
 
@@ -242,7 +247,7 @@ def workspace(config, port):
                 await asyncio.to_thread(project_introduction.change, profile, project_id, "generate",
                                         {"revision": revision})
             except (ValueError, PermissionError):
-                # 已保存的材料仍可引用。工作台可从当前版本重试生成。
+                # 私有材料已保存。工作台可从当前版本重试生成。
                 pass
             return JSONResponse(bp, headers={"X-Project-Id": project_id})
 
@@ -337,6 +342,11 @@ def workspace(config, port):
                     if not url:
                         raise ValueError("请先选择已配置地址的投资人。")
                     request_brief = screening.brief(payload)
+                    with clarifications.database(config.data) as db:
+                        private_names = [name for project in projects.catalog(db)
+                                         for name in disclosures.private_names(db, project["id"])]
+                    if not disclosures.safe_source("", request_brief["summary"], private_names):
+                        raise ValueError("项目摘要含客户名称。请移除后再初筛，需要时可单独确认补充答复。")
                     context_id = str(UUID(str(payload.get("id", ""))))
                     async with peer_client(url, config.token, skill=screening.SKILL) as (_, client):
                         return JSONResponse(await screening.screen_project(client, request_brief, context_id))
@@ -349,6 +359,14 @@ def workspace(config, port):
                     await asyncio.gather(*(discover(person) for person in matches))
                     return JSONResponse({"matches": matches})
             key = str(UUID(str(payload.get("id", ""))))
+            if op in ("pilot-sharing", "disclosure-decision"):
+                with clarifications.database(config.data) as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    if op == "pilot-sharing":
+                        disclosures.save_settings(db, key, payload)
+                    else:
+                        disclosures.decide(db, key, payload)
+                return JSONResponse({"message":"试点资料已保存。" if op=="pilot-sharing" else "本次授权已处理。"})
             if op in ("intro-generate", "intro-answer", "intro-confirm"):
                 try:
                     await asyncio.to_thread(project_introduction.change, profile, key,
@@ -443,7 +461,8 @@ def workspace(config, port):
                         saved = db.execute("SELECT question FROM sent_questions WHERE invite=? AND id=?", (key,qid)).fetchone()
                         if saved[0] != question:
                             raise ValueError("同一消息编号不能替换正文。")
-            async with peer_client(row[0], config.token) as (_, client):
+            receipt = disclosures.delivery_receipt(service.identity["secret"],"invitation",row[0],key)
+            async with peer_client(row[0], config.token,receipt=receipt) as (_, client):
                 if op in ("ask","chat"):
                     msg = new_text_message(question, context_id=key, task_id=row[2], role=Role.ROLE_USER)
                     msg.message_id = qid
@@ -479,7 +498,7 @@ def workspace(config, port):
                 for q in questions:
                     # 迟到的待答回执不能覆盖已经收到的本人原话。
                     db.execute("""UPDATE sent_questions SET answer=?, author=?
-                        WHERE invite=? AND id=? AND author IN ('unconfirmed','handoff')""",
+                        WHERE invite=? AND id=? AND author IN ('unconfirmed','handoff','approval')""",
                         (q.get("answer"),q["author"],key,q["id"]))
             if op in ("ask","chat"):
                 if op == "chat":

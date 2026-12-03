@@ -9,6 +9,11 @@ from uuid import uuid4
 
 import httpx
 
+from a2a.types import GetTaskRequest
+from a2a.client.errors import A2AClientError
+from a2a.utils.errors import A2AError
+from invitation_demo import peer_client
+
 import clarifications as qa
 import knowledge
 import projects
@@ -57,7 +62,7 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["state"],"等待答复")
         return next(q for q in row["questions"] if q["id"] == qid)
 
-    async def test_founder_bp_can_answer_from_the_uploaded_page(self):
+    async def test_uploaded_bp_is_private_even_when_invitation_is_bound(self):
         pdf = (Path(__file__).parent / "fixtures/orchard-bp.pdf").read_bytes()
         upload = "https://b/workspace/bp?name=Orchard.pdf"
         self.assertEqual((await self.client.post(upload, content=pdf)).status_code, 403)
@@ -86,7 +91,8 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
             knowledge.bind_task(self.recipient, unbound["task"], "project:"+owner["projects"][0]["project_id"])
             await self.post("a", "ask", id=key, qid=str(uuid4()), question="服务哪些种植户？")
             sent = (await self.client.get("https://a/workspace")).json()["sent"][0]
-            self.assertEqual(sent["questions"][0]["answer"], fact + "（BP 第2页）")
+            self.assertIsNone(sent["questions"][0]["answer"])
+            self.assertNotIn(fact, str(sent))
             await self.post("b", "role", participant_role="investor")
             self.assertEqual((await self.client.post(upload, content=pdf)).status_code, 403)
             self.assertIsNone((await self.client.get("https://b/workspace")).json()["bp"])
@@ -115,8 +121,87 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
         await self.post("b", "assign-project", id=task, project_id=orchard_id)
         with qa.database(self.recipient) as db:
             sources = qa.eligible(db, task, self.day)
-            self.assertTrue(sources)
-            self.assertTrue(all(s["id"].startswith(f"bp:{orchard_id}:") for s in sources))
+            self.assertEqual(sources, [])
+
+    async def test_single_question_customer_disclosure(self):
+        await self.post("b","role",participant_role="founder")
+        first, task = await self.invite()
+        project = (await self.post("b","assign-project",id=task,name="工厂质检"))["project"]["id"]
+        # A private mixed passage supplies the proposed name, never the external answer.
+        with qa.database(self.recipient) as db:
+            db.execute("UPDATE projects SET passages=? WHERE project_id=?",
+                       ('[[1,"有3家制造业试点，其中一家是甲公司。"]]',project))
+        await self.post("b","pilot-sharing",id=project,version="",pilot_count=3,industry="制造业",customer_names="")
+        await self.post("a","ask",id=first,qid=str(uuid4()),question="有几家试点？是什么行业？")
+        sent = (await self.client.get("https://a/workspace")).json()["sent"][0]
+        self.assertEqual(sent["questions"][0]["answer"],"有 3 家试点客户，所属行业为制造业。")
+        qid = str(uuid4())
+        question = dict(id=first,qid=qid,question="具体是哪家公司？")
+        await self.post("a","ask",**question)
+        await self.post("a","ask",**question)
+        owner = (await self.client.get("https://b/workspace")).json()
+        card, = owner["disclosure_cards"]
+        self.assertEqual((card["peer"],card["preview"]),("a","甲公司正在参与试点。"))
+        self.assertNotIn("甲公司",(await self.client.get("https://a/workspace")).text)
+        self.assertEqual((await self.client.post("https://b/workspace/answer",
+            json=dict(id=task,qid=qid,answer="甲公司"))).status_code,400)
+        consent = dict(id=card["id"],project_id=project,decision="approve",text="本次可确认甲公司参加试点。")
+        other, second_task = await self.invite(sender="c")
+        await self.post("b","assign-project",id=second_task,project_id=project)
+        await self.post("c","ask",id=other,qid=str(uuid4()),question="试点客户叫什么？")
+        await self.post("b","disclosure-decision",**consent)
+        await self.post("b","disclosure-decision",**consent)
+        for side, key in (("a",first),("c",other)):
+            await self.post(side,"refresh",id=key)
+        sent = (await self.client.get("https://a/workspace")).json()["sent"][0]
+        self.assertEqual(sent["questions"][-1]["answer"],consent["text"])
+        self.assertEqual(sum(m["text"]==consent["text"] for m in sent["messages"]),1)
+        for receipt in (None,"c"*64):
+            async with peer_client("https://b",receipt=receipt) as (_, client):
+                with self.assertRaises((A2AClientError,A2AError)):
+                    await client.get_task(GetTaskRequest(id=task))
+        self.assertNotIn("甲公司",(await self.client.get("https://c/workspace")).text)
+        other_card, = [c for c in (await self.client.get("https://b/workspace")).json()["disclosure_cards"] if c["peer"]=="c"]
+        await self.post("b","disclosure-decision",id=other_card["id"],project_id=project,decision="decline")
+        await self.post("c","refresh",id=other)
+        sent = (await self.client.get("https://c/workspace")).json()["sent"][0]
+        self.assertEqual(sent["questions"][-1]["answer"],"客户名称暂不方便分享。")
+        self.assertNotIn("甲公司",str(sent))
+        self.assertEqual(knowledge.facts(self.recipient,"project:"+project),[])
+        await self.post("a","ask",id=first,qid=str(uuid4()),question="是不是甲公司？")
+        latest = (await self.client.get("https://a/workspace")).json()["sent"][0]["questions"][-1]
+        self.assertEqual((latest["author"],latest["answer"]),("approval",None))
+
+    async def test_indirect_question_and_withdrawn_aggregate(self):
+        await self.post("b","role",participant_role="founder")
+        invite, task = await self.invite()
+        project = (await self.post("b","assign-project",id=task,name="试点项目"))["project"]["id"]
+        await self.post("b","pilot-sharing",id=project,version="",pilot_count=None,industry="制造业",customer_names="甲公司")
+        await self.post("a","ask",id=invite,qid=str(uuid4()),question="试点客户数量？")
+        with patch.object(qa,"model_json",return_value={"action":"customer_consent"}):
+            await self.post("a","ask",id=invite,qid=str(uuid4()),question="方便举个能写进会谈纪要的例子吗？")
+        questions = (await self.client.get("https://a/workspace")).json()["sent"][0]["questions"]
+        self.assertEqual([q["author"] for q in questions],["handoff","approval"])
+        self.assertTrue(all(q["answer"] is None for q in questions))
+        card, = (await self.client.get("https://b/workspace")).json()["disclosure_cards"]
+        self.assertEqual(card["preview"],"甲公司正在参与试点。")
+
+    async def test_opening_unknown_customer_and_stale_project(self):
+        await self.post("b","role",participant_role="founder")
+        key = str(uuid4())
+        await self.post("a","send",id=key,body="你们在跟哪家公司试点？")
+        snapshot = (await self.client.get("https://b/workspace")).json()
+        card, = snapshot["disclosure_cards"]
+        self.assertFalse(card["preview"])
+        task = snapshot["inbox"][0]["id"]
+        project = (await self.post("b","assign-project",id=task,name="试点"))["project"]["id"]
+        consent = dict(id=card["id"],project_id=None,decision="approve",text="项目试点客户是乙集团。")
+        stale = await self.client.post("https://b/workspace/disclosure-decision",json=consent)
+        self.assertEqual(stale.status_code,400)
+        await self.post("b","disclosure-decision",**dict(consent,project_id=project))
+        await self.post("a","refresh",id=key)
+        sent = (await self.client.get("https://a/workspace")).json()["sent"][0]
+        self.assertEqual(sent["messages"][-1]["text"],consent["text"])
 
     async def test_consent_owner_handoff_scope_and_expiry(self):
         key, task = await self.invite()

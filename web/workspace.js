@@ -27,7 +27,12 @@ function allRooms() {
     title:room.project ? room.project + " · 人选推荐" : "人选推荐",
     body:room.messages.at(-1).text, messages:room.messages
   }));
-  return [...recommendations, ...invitations];
+  const cards = snapshot.disclosure_cards || [];
+  const pending = cards.filter(card => !card.decision).length;
+  const approvals = cards.length ? [{side:"agent", key:"agent/disclosures", person:"我的 Agent",
+    title:"客户名授权", body:pending ? pending + " 条待你决定" : "已处理的授权",
+    messages:[], cards}] : [];
+  return [...approvals, ...recommendations, ...invitations];
 }
 function active() { return allRooms().find(row => row.key === selected); }
 function projectById(id) { return snapshot.assignment_projects.find(p => p.id === id); }
@@ -84,7 +89,7 @@ function updateRoleButton() {
   el("open-shortlist").textContent = founder ? "投资人名单" : "项目名单";
   if (!founder && el("investor-dialog").open) el("investor-dialog").close();
   el("edit-bp").hidden = !founder;
-  el("edit-bp").textContent = snapshot.bp ? "我的 BP" : "上传 BP";
+  el("edit-bp").textContent = snapshot.bp ? "我的 BP" : snapshot.projects.length ? "项目资料" : "上传 BP";
   if (!founder && el("bp-dialog").open) el("bp-dialog").close();
   el("edit-preference").hidden = snapshot.participant_role !== "investor";
   if (el("edit-preference").hidden && el("preference-dialog").open) el("preference-dialog").close();
@@ -249,6 +254,11 @@ function showProject(id) {
   el("bp-form").reset();
   el("bp-notice").textContent = "";
   el("bp-current").textContent = project?.filename ? "更新此项目的 BP：" + project.filename : "";
+  el("pilot-form").hidden = !project;
+  el("pilot-count").value = project?.pilot_sharing.pilot_count ?? "";
+  el("pilot-industry").value = project?.pilot_sharing.industry || "";
+  el("pilot-names").value = project?.pilot_sharing.customer_names || "";
+  el("pilot-status").textContent = "";
   el("intro-panel").hidden = !project?.filename;
   if (!project?.filename) return;
   const hasDraft = Boolean(project.introduction);
@@ -275,6 +285,23 @@ function showProject(id) {
   }
 }
 
+el("pilot-form").onsubmit = async event => {
+  event.preventDefault();
+  const project = editingProject;
+  if (!project || savingProject) return;
+  savingProject = true;
+  try {
+    const count = el("pilot-count").value;
+    await post("pilot-sharing", {id:project.project_id,version:project.pilot_sharing.version,
+      pilot_count:count === "" ? null : Number(count),industry:el("pilot-industry").value,
+      customer_names:el("pilot-names").value});
+    await load();
+    showProject(project.project_id);
+    el("pilot-status").textContent = "试点分享设置已保存。";
+  } catch (error) { el("pilot-status").textContent = error.message; }
+  finally { savingProject = false; }
+};
+
 function projectOptions(id) {
   const select = el("bp-project");
   select.replaceChildren();
@@ -285,7 +312,7 @@ function projectOptions(id) {
 }
 
 el("edit-bp").onclick = () => {
-  projectOptions(snapshot.projects.find(project => project.active)?.project_id);
+  projectOptions((snapshot.projects.find(project => project.active) || snapshot.projects[0])?.project_id);
   el("bp-dialog").showModal();
 };
 el("bp-project").onchange = () => showProject(el("bp-project").value);
@@ -542,9 +569,56 @@ function bubble(feed, name, role, text, mine, at) {
   group.append(avatar(name,role),content);
   feed.append(group);
 }
+const approvalDrafts = new Map();
+function drawApproval(feed, card) {
+  const box = node("section", "", "approval-card");
+  const project = projectById(card.project_id)?.name || "未分配项目";
+  box.append(node("small", project), node("h3", card.peer + "问：“" + card.question + "”"));
+  if (card.decision) {
+    box.append(node("p", (card.decision === "approve" ? "已同意并回复：" : "已回复：") + card.reply));
+  } else {
+    const label = node("label", "仅发给" + card.peer + "的本次回复");
+    const reply = node("textarea");
+    const draftKey = JSON.stringify([card.id, card.project_id]);
+    reply.maxLength = 2000;
+    reply.value = approvalDrafts.get(draftKey) ?? card.preview;
+    reply.placeholder = "请填写这次允许发送的原话";
+    label.append(reply);
+    const status = node("p");
+    status.setAttribute("role","status");
+    const actions = node("div", "", "controls");
+    async function decide(decision) {
+      if (approve.disabled && decision === "approve") return;
+      approve.disabled = decline.disabled = reply.disabled = true;
+      try {
+        await post("disclosure-decision", {id:card.id, project_id:card.project_id, decision, text:reply.value.trim()});
+        approvalDrafts.delete(draftKey);
+        await load();
+      } catch (error) {
+        status.textContent = error.message;
+        decline.disabled = reply.disabled = false;
+        approve.disabled = !reply.value.trim();
+      }
+    }
+    const approve = button("同意并发送", () => decide("approve"), "solid");
+    const decline = button("暂不透露", () => decide("decline"), "action");
+    approve.disabled = !reply.value.trim();
+    reply.oninput = () => { approvalDrafts.set(draftKey,reply.value); approve.disabled = !reply.value.trim(); };
+    box.append(label);
+    if (card.names.length > 1) {
+      for (const name of card.names) box.append(button(name, () => {
+        reply.value = name + "正在参与试点。"; reply.oninput();
+      }));
+    }
+    actions.append(approve,decline);
+    box.append(actions,status);
+  }
+  feed.append(box);
+}
+
 function drawFeed(room, sender, owner) {
   const feed = el("feed");
-  const events = room ? (room.messages?.length ? [...room.messages] : legacyEvents(room)) : [];
+  const events = room?.cards ? [] : room ? (room.messages?.length ? [...room.messages] : legacyEvents(room)) : [];
   if (room?.messages?.length) {
     for (const q of room.questions || []) {
       if (["failed","unconfirmed"].includes(q.author) && !events.some(e => e.event === "question:"+q.id))
@@ -556,14 +630,16 @@ function drawFeed(room, sender, owner) {
     }
   }
   const pending = sending?.room === selected ? sending : null;
-  const signature = JSON.stringify([selected,owner,snapshot.participant_role,events,room?.state,room?.body,pending]);
+  const signature = JSON.stringify([selected,owner,snapshot.participant_role,events,room?.state,room?.body,room?.cards,pending]);
   if (signature === feedSignature) return;
   const switching = feed.dataset.room !== selected;
   const stick = switching || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 90;
   feedSignature = signature;
   feed.dataset.room = selected;
   feed.replaceChildren();
-  if (room?.side === "agent") {
+  if (room?.cards) {
+    for (const card of room.cards) drawApproval(feed,card);
+  } else if (room?.side === "agent") {
     for (const message of events) bubble(feed,room.person,"agent",message.text,false,message.at);
   } else if (room) {
     bubble(feed,sender,"human",room.body,room.side === "sent");
@@ -596,7 +672,8 @@ function drawFeed(room, sender, owner) {
     bubble(feed,snapshot.name,"human",pending.text,true);
     feed.append(node("div",pending.status,"system"));
   }
-  if (stick || pending) feed.scrollTop = feed.scrollHeight;
+  if (room?.cards && switching) feed.scrollTop = 0;
+  else if (!room?.cards && (stick || pending)) feed.scrollTop = feed.scrollHeight;
 }
 function route(row) {
   if (row?.side === "agent") return null;
