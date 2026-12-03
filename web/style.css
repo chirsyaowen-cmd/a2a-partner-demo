@@ -131,3 +131,8 @@ dialog .controls { justify-content:flex-end; margin-top:12px; }
 #intro-sources li { margin:5px 0 5px 18px; }
 #intro-followup { margin-top:12px; }
 #answer-intro { margin-top:6px; }
+
+#investor-dialog { max-height:86dvh; overflow:auto; }
+#search-notice { margin:12px 0 0; }
+.investor-result { border-top:1px solid var(--edge); margin-top:12px; padding-top:10px; }
+.investor-result p { margin:6px 0; }

@@ -6,7 +6,7 @@
 <script src="/assets/workspace.js" defer></script>
 </head>
 <body>
-<header class="top"><div class="top-inner"><a class="brand" href="/"><i class="brandmark" aria-hidden="true"></i>合伙人来信</a><div class="identity"><i aria-hidden="true"></i><span id="owner">我的工作台</span><button type="button" class="quiet" id="edit-preference" aria-haspopup="dialog" aria-controls="preference-dialog" hidden>投资偏好</button><button type="button" class="quiet" id="edit-role" aria-haspopup="dialog" aria-controls="role-dialog" disabled>选择身份</button><button type="button" class="quiet" id="edit-bp" aria-haspopup="dialog" hidden>上传 BP</button></div></div></header>
+<header class="top"><div class="top-inner"><a class="brand" href="/"><i class="brandmark" aria-hidden="true"></i>合伙人来信</a><div class="identity"><i aria-hidden="true"></i><span id="owner">我的工作台</span><button type="button" class="quiet" id="edit-preference" aria-haspopup="dialog" aria-controls="preference-dialog" hidden>投资偏好</button><button type="button" class="quiet" id="edit-role" aria-haspopup="dialog" aria-controls="role-dialog" disabled>选择身份</button><button type="button" class="quiet" id="find-investors" hidden>找投资人</button><button type="button" class="quiet" id="edit-bp" aria-haspopup="dialog" hidden>上传 BP</button></div></div></header>
 <main class="workspace">
 <aside class="sidebar" id="sidebar"><div class="side-head"><h1>邀约会话</h1><button id="new" class="solid">＋ 新邀约</button></div>
 <div class="filters" role="group" aria-label="筛选会话"><button data-filter="all" aria-pressed="true">全部</button><button data-filter="inbox">收到的</button><button data-filter="sent">发出的</button></div>
@@ -17,6 +17,18 @@
 <div class="composer"><div id="tools" class="tools"></div>
 <form id="form"><label id="target" for="body">消息</label><textarea id="body" maxlength="2000" rows="2" placeholder="输入消息…" required></textarea><label id="opt-inline" hidden><input type="checkbox" id="save-inline"> 记住这条答复，允许以后转述</label><div class="form-foot"><span id="notice" role="status" aria-live="polite"></span><button id="submit" class="solid">发送 ↗</button></div></form></div>
 </section></main>
+<dialog id="investor-dialog" aria-labelledby="investor-heading">
+<h2 id="investor-heading">找投资人</h2>
+<form id="investor-form">
+<label>已确认的项目介绍<select id="search-project"></select></label>
+<button type="button" class="action" id="extract-criteria">从介绍提取条件</button>
+<label>融资阶段<input id="search-stages" list="options-stages" maxlength="200" placeholder="例如：种子轮"></label><datalist id="options-stages"></datalist>
+<label>项目行业<input id="search-sectors" list="options-sectors" maxlength="200" placeholder="例如：工业 AI"></label><datalist id="options-sectors"></datalist>
+<label>希望获得的帮助<input id="search-support" list="options-support" maxlength="200" placeholder="例如：引荐工厂试点客户"></label><datalist id="options-support"></datalist>
+<div class="controls"><button type="button" class="quiet" id="close-investors">关闭</button><button class="solid">查找匹配人选</button></div>
+</form>
+<p id="search-notice" role="status"></p><div id="investor-results"></div>
+</dialog>
 <dialog id="bp-dialog" aria-labelledby="bp-title">
 <h2 id="bp-title">项目介绍与 BP</h2>
 <label>项目<select id="bp-project"></select></label>

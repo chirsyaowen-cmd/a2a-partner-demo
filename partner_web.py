@@ -7,7 +7,7 @@ import os
 import secrets
 import sqlite3
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -20,6 +20,7 @@ from a2a.types import GetTaskRequest, ListTasksRequest, Role, SendMessageRequest
 from a2a.helpers import get_message_text, new_text_message
 from google.protobuf.json_format import MessageToDict
 
+import investor_search
 import business_plan
 import project_introduction
 import clarifications
@@ -46,6 +47,7 @@ class Instance:
     data: Path
     password: str = ""
     token: str = ""
+    investor_endpoints: dict[str, str] = field(default_factory=dict)
 
 
 def origin(value):
@@ -71,6 +73,9 @@ def workspace(config, port):
             id TEXT PRIMARY KEY, peer_url TEXT NOT NULL, peer_name TEXT NOT NULL,
             body TEXT NOT NULL, task_id TEXT, state INTEGER
         )""")
+
+        if "investor_id" not in {row[1] for row in db.execute("PRAGMA table_info(sent)")}:
+            db.execute("ALTER TABLE sent ADD COLUMN investor_id TEXT")
 
         db.execute("""CREATE TABLE IF NOT EXISTS sent_questions (
             invite TEXT NOT NULL, id TEXT NOT NULL, question TEXT NOT NULL,
@@ -154,6 +159,7 @@ def workspace(config, port):
             projects = project_introduction.projects(db) if row and row["participant_role"] == "founder" else []
         return JSONResponse(dict(name=config.name, peer=config.peer_name, sent=sent, inbox=inbox,
                                  participant_role=row["participant_role"] if row else None, projects=projects,
+                                 investor_options=investor_search.OPTIONS if row and row["participant_role"] == "founder" else {},
                                  investor_preference=row["preference"] if row else None,
                                  bp=dict(filename=row["filename"], pages=row["pages"]) if row and row["filename"] else None,
                                  conditions="，".join(f"{LABELS[k]}：{saved[k]}" for k in LABELS if k in saved)))
@@ -205,6 +211,26 @@ def workspace(config, port):
                     db.execute("""INSERT INTO investor_memory (id, preference) VALUES (1, ?)
                         ON CONFLICT(id) DO UPDATE SET preference = excluded.preference""", (preference,))
                 return JSONResponse({"investor_preference": preference})
+            investor_id = payload.get("investor_id")
+            if op in ("investor-criteria", "find-investors") or (op == "send" and investor_id is not None):
+                with closing(sqlite3.connect(profile)) as db:
+                    if not business_plan.is_founder(db):
+                        return JSONResponse({"error": "请先选择创业者身份。"}, 403)
+                    if op == "investor-criteria":
+                        project_id = str(UUID(str(payload.get("project_id", ""))))
+                        revision = payload.get("revision")
+                        if type(revision) is not int or not 0 < revision < 2**63:
+                            raise ValueError("请重新选择已确认介绍的项目。")
+                        project = db.execute("""SELECT introduction, preference FROM projects
+                            WHERE project_id=? AND revision=? AND status='confirmed'""",
+                            (project_id, revision)).fetchone()
+                        if not project:
+                            raise ValueError("请重新选择已确认介绍的项目。")
+                if op == "investor-criteria":
+                    return JSONResponse(await asyncio.to_thread(investor_search.suggest, *project))
+                if op == "find-investors":
+                    matches = investor_search.search(payload.get("criteria"), config.investor_endpoints)
+                    return JSONResponse({"matches": matches})
             key = str(UUID(str(payload.get("id", ""))))
             if op in ("intro-generate", "intro-answer", "intro-confirm"):
                 try:
@@ -244,11 +270,21 @@ def workspace(config, port):
                     body = payload.get("body")
                     if not isinstance(body, str) or not 1 <= len(body.strip()) <= 2000:
                         raise ValueError("请输入 1 至 2000 字的邀约正文。")
-                    db.execute("INSERT OR IGNORE INTO sent(id,peer_url,peer_name,body) VALUES(?,?,?,?)",
-                               (key, config.peer_url, config.peer_name, body.strip()))
-                row = db.execute("SELECT peer_url,body,task_id FROM sent WHERE id=?", (key,)).fetchone()
-                if not row or row[0] != config.peer_url:
+                    url, name = config.peer_url, config.peer_name
+                    if investor_id is not None:
+                        person = next((p for p in investor_search.PROFILES if p["id"] == investor_id), None)
+                        if not person or investor_id not in config.investor_endpoints:
+                            raise ValueError("此投资人尚未配置可用的 Agent 地址。")
+                        url, name = config.investor_endpoints[investor_id], person["name"]
+                    if not url:
+                        raise ValueError("请先选择要联系的投资人。")
+                    db.execute("INSERT OR IGNORE INTO sent(id,peer_url,peer_name,body,investor_id) VALUES(?,?,?,?,?)",
+                               (key, url, name, body.strip(), investor_id))
+                row = db.execute("SELECT peer_url,body,task_id,investor_id FROM sent WHERE id=?", (key,)).fetchone()
+                if not row or row[0] != (config.investor_endpoints.get(row[3]) if row[3] else config.peer_url):
                     raise ValueError("当前对端没有对应的发件记录。")
+                if op == "send" and row[3] != investor_id:
+                    raise ValueError("同一邀约编号不能更换收件人。")
                 if op == "send" and row[1] != body.strip():
                     raise ValueError("同一邀约编号不能替换正文。")
                 if op in ("ask","chat"):
@@ -337,22 +373,36 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for flag, env in (("name", "PARTNER_NAME"), ("peer-name", "PARTNER_PEER_NAME"),
                       ("peer-url", "PARTNER_PEER_URL")):
-        parser.add_argument("--" + flag, default=os.getenv(env), required=not os.getenv(env))
+        parser.add_argument("--" + flag, default=os.getenv(env), required=flag == "name" and not os.getenv(env))
     parser.add_argument("--port", type=int, default=int(os.getenv("PORT", "8765")))
     parser.add_argument("--host", default=os.getenv("PARTNER_HOST", "127.0.0.1"))
     parser.add_argument("--public-url", default=os.getenv("PARTNER_PUBLIC_URL"))
     parser.add_argument("--data", type=Path, default=os.getenv("PARTNER_DATA"))
+    parser.add_argument("--investor-endpoint", action="append", default=[], metavar="ID=URL",
+                        help="为模拟候选人配置 A2A 站点，可多次指定")
     args = parser.parse_args()
     try:
         public = origin(args.public_url or f"http://127.0.0.1:{args.port}")
-        peer = origin(args.peer_url)
+        peer = origin(args.peer_url) if args.peer_url else ""
+        endpoints = {}
+        ids = {p["id"] for p in investor_search.PROFILES}
+        for item in args.investor_endpoint:
+            investor_id, _, url = item.partition("=")
+            if investor_id not in ids or investor_id in endpoints:
+                parser.error("请为每位模拟投资人指定唯一的候选 ID。")
+            url = origin(url)
+            if url == public or url in endpoints.values():
+                parser.error("各位投资人须使用各自独立的站点地址。")
+            endpoints[investor_id] = url
+        if bool(peer) != bool(args.peer_name) or not (peer or endpoints):
+            parser.error("请设置对端名称和地址，或用 --investor-endpoint 指定候选人站点。")
     except ValueError as exc:
         parser.error(str(exc))
     if public == peer:
         parser.error("自己的公开地址和对方地址须指向两个不同实例。")
     config = Instance(args.name, args.peer_name, public, peer,
                       args.data or ROOT / ".data/instances" / str(args.port),
-                      os.getenv("PARTNER_OWNER_PASSWORD", ""), os.getenv("PARTNER_LINK_TOKEN", ""))
+                      os.getenv("PARTNER_OWNER_PASSWORD", ""), os.getenv("PARTNER_LINK_TOKEN", ""), endpoints)
     local_hosts = {"127.0.0.1", "::1", "localhost"}
     if (args.host not in local_hosts or urlsplit(public).hostname not in local_hosts) and not (config.password and config.token):
         parser.error("对外监听时，请设置工作台密码 PARTNER_OWNER_PASSWORD 和对端凭据 PARTNER_LINK_TOKEN。")
