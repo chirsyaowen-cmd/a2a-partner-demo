@@ -1,4 +1,6 @@
 from quality_fixtures import inspect_accepted
+import asyncio
+import json
 import tempfile
 import unittest
 from contextlib import AsyncExitStack
@@ -171,6 +173,54 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
         await self.post("a","ask",id=first,qid=str(uuid4()),question="是不是甲公司？")
         latest = (await self.client.get("https://a/workspace")).json()["sent"][0]["questions"][-1]
         self.assertEqual((latest["author"],latest["answer"]),("approval",None))
+
+    async def test_pilot_disclosure_questions_in_investor_chat(self):
+        await self.post("b", "role", participant_role="founder")
+        invite, task = await self.invite()
+        project = (await self.post("b", "assign-project", id=task, name="制造业试点"))["project"]["id"]
+        await self.post("b", "pilot-sharing", id=project, version="", pilot_count=3,
+                        industry="制造业", customer_names="甲公司")
+        fixture = Path(__file__).parent / "fixtures" / "customer_disclosure.json"
+        for case in json.loads(fixture.read_text(encoding="utf-8")):
+            with self.subTest(question=case["question"]):
+                qid = str(uuid4())
+                await self.post("a", "ask", id=invite, qid=qid, question=case["question"])
+                sent = (await self.client.get("https://a/workspace")).json()["sent"][0]
+                question = next(q for q in sent["questions"] if q["id"] == qid)
+                owner = (await self.client.get("https://b/workspace")).json()
+                cards = [card for card in owner["disclosure_cards"] if card["question"] == case["question"]]
+                if "reply" in case:
+                    self.assertEqual((question["author"], question["answer"]), ("agent", case["reply"]))
+                    self.assertEqual(cards, [])
+                else:
+                    self.assertEqual((question["author"], question["answer"]), ("approval", None))
+                    self.assertEqual([(c["peer"], c["preview"]) for c in cards], [("a", case["preview"])])
+                # Investors may type a guessed name themselves. Only inspect outgoing replies.
+                for message in sent["messages"]:
+                    if message["speaker"] != "sender":
+                        self.assertNotIn("甲公司", message["text"])
+                        self.assertNotIn("乙公司", message["text"])
+
+    async def test_conflicting_decisions_send_only_the_winning_reply(self):
+        await self.post("b", "role", participant_role="founder")
+        invite, task = await self.invite()
+        project = (await self.post("b", "assign-project", id=task, name="设备试点"))["project"]["id"]
+        question = "试点客户叫什么？"
+        await self.post("a", "ask", id=invite, qid=str(uuid4()), question=question)
+        owner = (await self.client.get("https://b/workspace")).json()
+        card, = owner["disclosure_cards"]
+        decisions = [dict(id=card["id"], project_id=project, decision=choice, text="仅向本次提问披露甲公司。")
+                     for choice in ("approve", "decline")]
+        url = "https://b/workspace/disclosure-decision"
+        results = await asyncio.gather(*(self.client.post(url, json=d) for d in decisions))
+        self.assertCountEqual([r.status_code for r in results], [200, 400])
+        winner = next(d for d, r in zip(decisions, results) if r.status_code == 200)
+        expected = winner["text"] if winner["decision"] == "approve" else "客户名称暂不方便分享。"
+        await self.post("b", "disclosure-decision", **winner)
+        await self.post("a", "refresh", id=invite)
+        row = (await self.client.get("https://a/workspace")).json()["sent"][0]
+        self.assertEqual(row["questions"][-1]["answer"], expected)
+        self.assertEqual([m["text"] for m in row["messages"] if m["event"].startswith("disclosure:")], [expected])
 
     async def test_indirect_question_and_withdrawn_aggregate(self):
         await self.post("b","role",participant_role="founder")

@@ -25,7 +25,7 @@ PARTIES = r"(?:客户|合作方|试点方|试点企业|试点单位|合作伙伴
 COMPANIES = r"(?:公司|企业|机构|品牌|客户|工厂|厂商|单位)"
 IDENTITY = re.compile("|".join((
     r"哪(?:一|几|些|个)?(?:家|间|个)?" + COMPANIES,
-    r"哪(?:一|几)?家(?:呢|呀|啊)?[？?。！!]*$",
+    r"哪(?:一|几)?家(?:企业|公司)?(?:正在|在|参与|参加|有)?(?:试点|试用)|哪(?:一|几)?家(?:呢|呀|啊)?[？?。！!]*$",
     PARTIES + r".{0,14}(?:名单|名(?:字|称)?|叫(?:什么|啥)|全称|简称|是谁|有谁|都有谁|哪家|包括谁)",
     PARTIES + r"(?:都有|有哪些|分别是)(?:谁|哪些公司|[？?。！!]*$)",
     r"(?:谁|哪些企业).{0,10}(?:试用|合作|试点|是.*客户)",
@@ -40,7 +40,7 @@ BP_CUSTOMER = re.compile(r"(?:试点客户(?:名称)?(?:是|为|包括|[：:])\s
                          COMPANY + r"(?:正在参与试点|正在试点|参与试点|是我们的试点客户))")
 PILOT_EXAMPLE = re.compile(r"(?:其中(?:一[家个])?(?:是|为)|包括)\s*" + COMPANY)
 AGGREGATE = re.compile(r"(?:请问|请介绍|你们|你们的|目前|现在|已经|有|共|一共|多少家|几家|试点|客户|"
-                       r"企业|公司|数量|所属|分别|来自|属于|什么|哪些|哪个|行业|涵盖|覆盖|涉及|分布在|是|和|与|及|、|[，,。？?\s])+")
+                       r"企业|公司|数量|的|所属|分别|来自|属于|什么|哪些|哪个|行业|涵盖|覆盖|涉及|分布在|是|和|与|及|、|[，,。？?\s])+")
 
 
 def initialize(db):
@@ -109,8 +109,13 @@ def mentions(text, names):
     return any(normalize(name) in normalized for name in names if name.strip())
 
 
+def pilot_question(text):
+    # “行业名称”指行业。先归一化，保留同一问题中单独索要客户名的部分。
+    return re.sub(r"行业(?:的)?(?:名称|名字|全称|简称)", "行业", normalize(text))
+
+
 def asks_identity(question, names=()):
-    return bool(IDENTITY.search(normalize(question))) or mentions(question, names)
+    return bool(IDENTITY.search(pilot_question(question))) or mentions(question, names)
 
 
 def safe_source(question, text, names):
@@ -131,6 +136,7 @@ def public_text(settings):
 
 
 def aggregate_policy(question, settings):
+    question = pilot_question(question)
     if not settings["version"] or not AGGREGATE.fullmatch(question):
         return None, None
     quantity = any(word in question for word in ("几家", "多少", "数量"))
