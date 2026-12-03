@@ -10,10 +10,12 @@ from contextlib import asynccontextmanager, closing, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
-from uuid import UUID
+from uuid import UUID, uuid5
+from weakref import WeakValueDictionary
 
 import httpx
 import uvicorn
+from a2a.client.errors import A2AClientError
 from a2a.utils.errors import A2AError, InvalidParamsError, TaskNotFoundError
 from a2a.server.context import ServerCallContext
 from a2a.types import GetTaskRequest, ListTasksRequest, Role, SendMessageRequest
@@ -92,6 +94,10 @@ def workspace(config, port):
         for column in ("discovery_match_id", "owner_scope", "recipient_scope"):
             if column not in columns:
                 db.execute(f"ALTER TABLE sent ADD COLUMN {column} TEXT")
+        if "funding_screening" not in columns:
+            db.execute("ALTER TABLE sent ADD COLUMN funding_screening INTEGER NOT NULL DEFAULT 0")
+        if "processed_screening_question" not in columns:
+            db.execute("ALTER TABLE sent ADD COLUMN processed_screening_question TEXT")
 
         db.execute("""CREATE TABLE IF NOT EXISTS sent_questions (
             invite TEXT NOT NULL, id TEXT NOT NULL, question TEXT NOT NULL,
@@ -112,6 +118,7 @@ def workspace(config, port):
     service = discovery.Discovery(config)
     app.state.discovery = service
     app.state.invitation_handler.discovery = service
+    screening_locks = WeakValueDictionary()
     original_lifespan = app.router.lifespan_context
 
     @asynccontextmanager
@@ -179,6 +186,8 @@ def workspace(config, port):
             db.execute("BEGIN")
             catalog = projects.catalog(db)
             assignments = dict(db.execute("SELECT task,project_id FROM invitation_projects"))
+            for item in inbox:
+                item["screening"] = reception.assessment(db, item["id"])
         for item in inbox:
             item["project_id"] = assignments.get(item["id"])
         with closing(sqlite3.connect(outbox)) as db:
@@ -254,6 +263,39 @@ def workspace(config, port):
                 person["can_screen"] = any(skill.id == screening.SKILL for skill in card.skills)
         except (TimeoutError, ValueError, A2AError, httpx.HTTPError):
             person["card_unavailable"] = True
+
+    async def send_turn(client, invite, task_id, qid, text, metadata):
+        msg = new_text_message(text, context_id=invite, task_id=task_id, role=Role.ROLE_USER)
+        msg.message_id = qid
+        msg.metadata.update(metadata)
+        async for event in client.send_message(SendMessageRequest(message=msg)):
+            if event.HasField("task") and event.task.id == task_id and event.task.context_id == invite:
+                return event.task
+        raise ValueError("还未取得消息回执，请重试。")
+
+    async def answer_screening(client, invite, task, body, scope):
+        question = dict(task.metadata).get("screening_question")
+        if not question or task.status.state != WAITING or task.context_id != invite:
+            return task
+        question = clarifications.clean(question)
+        async with screening_locks.setdefault(invite, asyncio.Lock()):
+            with closing(sqlite3.connect(outbox)) as db:
+                row = db.execute("SELECT processed_screening_question FROM sent WHERE id=?", (invite,)).fetchone()
+            if row[0] == question:
+                return task
+            answer = await asyncio.to_thread(clarifications.founder_screening_answer, config.data,
+                                             invite, scope, body, question)
+            if answer:
+                qid = str(uuid5(UUID(task.id), "screening:opening"))
+                try:
+                    task = await send_turn(client, invite, task.id, qid, answer,
+                                           {"kind":"chat", "reply_to":"opening", "agent_answer":True})
+                except (A2AError, A2AClientError, httpx.HTTPError):
+                    # 初次送达已成功；保留回执，下次同步原任务时再核对或重试答复。
+                    return task
+            with closing(sqlite3.connect(outbox)) as db, db:
+                db.execute("UPDATE sent SET processed_screening_question=? WHERE id=?", (question,invite))
+            return task
 
     async def action(request):
         op = request.path_params["op"]
@@ -349,6 +391,18 @@ def workspace(config, port):
                     await asyncio.gather(*(discover(person) for person in matches))
                     return JSONResponse({"matches": matches})
             key = str(UUID(str(payload.get("id", ""))))
+            if op == "retry-invitation-screening":
+                handler = app.state.invitation_handler
+                async with handler.turn_locks.setdefault(key, asyncio.Lock()):
+                    with clarifications.database(config.data) as db:
+                        review = reception.assessment(db, key)
+                    history = reception.turns(config.data, key)
+                    if not review or review["status"] != "unavailable" or not history:
+                        raise ValueError("这封邀约目前没有需要重试的初筛。")
+                    turn = history[-1]
+                    await asyncio.to_thread(reception.receive, config.data, key, turn["id"], turn["body"],
+                                            config.name, "opening", funding=True)
+                return JSONResponse({"message":"已重新检查初筛结果。"})
             if op in ("intro-generate", "intro-answer", "intro-confirm"):
                 try:
                     await asyncio.to_thread(project_introduction.change, profile, key,
@@ -412,17 +466,28 @@ def workspace(config, port):
                         url, name = config.investor_endpoints[investor_id], person["name"]
                     if not url:
                         raise ValueError("请先选择要联系的投资人。")
+                    with closing(sqlite3.connect(profile)) as owner:
+                        founder = business_plan.is_founder(owner)
+                        if payload.get("project_id"):
+                            pid = str(UUID(str(payload["project_id"])))
+                            if (not founder or discovery_match_id or not owner.execute(
+                                "SELECT 1 FROM projects WHERE project_id=? AND status='confirmed'", (pid,)
+                            ).fetchone()):
+                                raise ValueError("请选择这封邀约使用的已确认项目。")
+                            owner_scope = "project:" + pid
                     db.execute("""INSERT OR IGNORE INTO sent(id,peer_url,peer_name,body,investor_id,
-                        discovery_match_id,owner_scope,recipient_scope) VALUES(?,?,?,?,?,?,?,?)""",
-                               (key, url, name, body.strip(), investor_id, discovery_match_id, owner_scope, recipient_scope))
+                        discovery_match_id,owner_scope,recipient_scope,funding_screening) VALUES(?,?,?,?,?,?,?,?,?)""",
+                               (key, url, name, body.strip(), investor_id, discovery_match_id, owner_scope, recipient_scope, founder))
                 row = db.execute("""SELECT peer_url,body,task_id,investor_id,discovery_match_id,
-                    owner_scope,recipient_scope FROM sent WHERE id=?""", (key,)).fetchone()
+                    owner_scope,recipient_scope,funding_screening FROM sent WHERE id=?""", (key,)).fetchone()
                 if not row or (not row[4] and row[0] != (config.investor_endpoints.get(row[3]) if row[3] else config.peer_url)):
                     raise ValueError("当前对端没有对应的发件记录。")
                 if op == "send" and row[4] != discovery_match_id:
                     raise ValueError("同一邀约编号不能更换收件人。")
                 if op == "send" and row[3] != investor_id:
                     raise ValueError("同一邀约编号不能更换收件人。")
+                if op == "send" and row[5] != owner_scope:
+                    raise ValueError("同一邀约编号不能更换所属项目。")
                 if op == "send" and row[1] != body.strip():
                     raise ValueError("同一邀约编号不能替换正文。")
                 if op in ("ask","chat"):
@@ -445,19 +510,14 @@ def workspace(config, port):
                             raise ValueError("同一消息编号不能替换正文。")
             async with peer_client(row[0], config.token) as (_, client):
                 if op in ("ask","chat"):
-                    msg = new_text_message(question, context_id=key, task_id=row[2], role=Role.ROLE_USER)
-                    msg.message_id = qid
-                    msg.metadata.update({"kind":"chat", "reply_to":reply_to} if op == "chat" else {"kind":"question"})
-                    async for event in client.send_message(SendMessageRequest(message=msg)):
-                        if event.HasField("task") and event.task.id == row[2]:
-                            task = event.task
-                            break
-                    else:
-                        raise ValueError("还未取得问题回执，请重试。")
+                    task = await send_turn(client, key, row[2], qid, question,
+                                           {"kind":"chat", "reply_to":reply_to} if op == "chat" else {"kind":"question"})
                 elif row[2] and op != "opening":
                     task = await client.get_task(GetTaskRequest(id=row[2]))
                 else:
-                    task = await deliver(client, row[1], key, config.name, recipient_scope=row[6])
+                    task = await deliver(client, row[1], key, config.name, recipient_scope=row[6], funding=bool(row[7]))
+                if row[7]:
+                    task = await answer_screening(client, key, task, row[1], row[5])
             metadata = MessageToDict(task.metadata)
             turns = metadata.get("reception", [])
             if op == "chat" and not any(t["id"] == qid for t in turns):
