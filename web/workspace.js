@@ -68,6 +68,8 @@ function updateRoleButton() {
   trigger.textContent = label || "选择身份";
   trigger.setAttribute("aria-label", label ? "修改身份，当前为" + label : "选择身份");
   trigger.disabled = false;
+  el("edit-preference").hidden = snapshot.participant_role !== "investor";
+  if (el("edit-preference").hidden && el("preference-dialog").open) el("preference-dialog").close();
 }
 el("edit-role").onclick = () => {
   const form = el("role-form");
@@ -89,13 +91,68 @@ el("role-form").onsubmit = async event => {
   try {
     const result = await post("role", {participant_role: role});
     ++sequence; // 忽略保存前已经发出的工作台快照。
+    if (snapshot.participant_role !== result.participant_role) snapshot.investor_preference = null;
     snapshot.participant_role = result.participant_role;
     updateRoleButton();
+    render();
     el("role-dialog").close();
+    await load().catch(e => notice(e.message, true));
   } catch {
     el("role-notice").textContent = "未能确认保存结果，请重试。";
   } finally {
     el("role-options").disabled = el("save-role").disabled = el("cancel-role").disabled = false;
+  }
+};
+let previousPreference;
+function reviewPreference(review) {
+  const input = el("preference-text");
+  input.readOnly = review;
+  el("preference-label").textContent = review ? "请确认要记住以下投资偏好" : "你想看什么样的项目？";
+  el("revise-preference").hidden = !review;
+  el("submit-preference").textContent = review ? "确认并记住" : "核对偏好";
+  el("preference-notice").textContent = "";
+  (review ? el("submit-preference") : input).focus();
+}
+el("edit-preference").onclick = () => {
+  previousPreference = snapshot.investor_preference;
+  el("preference-text").value = previousPreference || "";
+  el("preference-dialog").showModal();
+  reviewPreference(false);
+};
+el("cancel-preference").onclick = () => el("preference-dialog").close();
+el("revise-preference").onclick = () => reviewPreference(false);
+el("preference-dialog").oncancel = event => {
+  if (el("cancel-preference").disabled) event.preventDefault();
+};
+el("preference-form").onsubmit = async event => {
+  event.preventDefault();
+  const input = el("preference-text");
+  const preference = input.value.trim();
+  if (!preference) {
+    el("preference-notice").textContent = "请先填写投资偏好。";
+    input.focus();
+    return;
+  }
+  if (!input.readOnly) {
+    input.value = preference;
+    reviewPreference(true);
+    return;
+  }
+  const buttons = event.currentTarget.querySelectorAll("button");
+  if (el("submit-preference").disabled) return;
+  for (const btn of buttons) btn.disabled = true;
+  try {
+    const result = await post("confirm-investor-preference", {preference, previous:previousPreference});
+    ++sequence;
+    snapshot.investor_preference = result.investor_preference;
+    el("preference-dialog").close();
+    render();
+    notice("已记住投资偏好。");
+  } catch (error) {
+    el("preference-notice").textContent = error.message;
+    await load().catch(e => notice(e.message, true));
+  } finally {
+    for (const btn of buttons) btn.disabled = false;
   }
 };
 function renderRooms() {
@@ -251,6 +308,16 @@ function render() {
     el("body").value="你好，我正在找合伙人。我的条件是"+snapshot.conditions+"。愿意聊聊吗？";
     el("body").oninput();
   }));
+  if (!row && snapshot.participant_role === "investor" && snapshot.investor_preference) {
+    tools.append(button("引用投资偏好", () => {
+      const body = el("body");
+      const text = [body.value.trimEnd(), snapshot.investor_preference].filter(Boolean).join("\n");
+      if (text.length > body.maxLength) return notice("加入偏好后超过 2000 字，请先缩短邀约。", true);
+      body.value = text;
+      body.oninput();
+      body.focus();
+    }));
+  }
   const target = route(row);
   el("target").textContent = target?.label || (row?.task || row?.side === "inbox" ? "本次邀约已结束" : "等待投递");
   el("body").disabled = busy || !target;

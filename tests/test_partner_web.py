@@ -14,6 +14,43 @@ class TwoWorkspacesTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.enterContext(patch("reception.propose", return_value={"action":"handoff", "text":"已收到邀约。"}))
 
+    async def test_investor_preference_confirmation_and_restart(self):
+        initial = "看种子轮工业 AI，至少有一家付费试点，有制造业客户优先"
+        updated = "关注有临床数据的医疗器械项目"
+        action = "/workspace/confirm-investor-preference"
+        first = {"preference": initial, "previous": None}
+        with tempfile.TemporaryDirectory() as temp:
+            config = Instance("阿远", "小林", "https://a.example", "https://b.example", Path(temp))
+            for restart in (False, True):
+                app = workspace(config, 8766)
+                async with app.router.lifespan_context(app), httpx.AsyncClient(
+                    base_url=config.public_url, transport=httpx.ASGITransport(app=app),
+                    headers={"X-Workspace-Action": "1"},
+                ) as client:
+                    async def saved():
+                        return (await client.get("/workspace")).json()["investor_preference"]
+
+                    if restart:
+                        self.assertEqual(await saved(), updated)
+                        break
+                    self.assertEqual((await client.post(action, json=first)).status_code, 403)
+                    await client.post("/workspace/role", json={"participant_role": "investor"})
+                    self.assertIsNone(await saved())
+                    for invalid in (" ", 42, "x" * 2001):
+                        response = await client.post(action, json={**first, "preference": invalid})
+                        self.assertEqual(response.status_code, 400)
+                    for _ in range(2):
+                        self.assertEqual((await client.post(action, json=first)).status_code, 200)
+                    self.assertEqual(await saved(), initial)
+                    response = await client.post(action, json={"preference": updated, "previous": initial})
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual((await client.post(action, json=first)).status_code, 409)
+                    await client.post("/workspace/role", json={"participant_role": "founder"})
+                    self.assertIsNone(await saved())
+                    self.assertEqual((await client.post(action, json=first)).status_code, 403)
+                    await client.post("/workspace/role", json={"participant_role": "investor"})
+                    self.assertEqual(await saved(), updated)
+
     async def test_participant_role_is_saved_per_workspace(self):
         base_a, base_b = "https://a.example", "https://b.example"
         headers = {"X-Workspace-Action": "1"}
