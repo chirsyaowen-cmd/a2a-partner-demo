@@ -9,6 +9,7 @@ from uuid import uuid4
 import httpx
 
 import clarifications as qa
+import knowledge
 import projects
 from partner_web import Instance, workspace
 
@@ -78,9 +79,11 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
         key = str(uuid4())
         with patch.object(qa, "model_json", side_effect=model):
             await self.post("a", "send", id=key, body="你的产品帮助种植户做什么？")
+            unbound = (await self.client.get("https://a/workspace")).json()["sent"][0]
+            self.assertNotIn(fact, unbound["reception"][0]["text"])
+            knowledge.bind_task(self.recipient, unbound["task"], "project:"+owner["projects"][0]["project_id"])
             await self.post("a", "ask", id=key, qid=str(uuid4()), question="服务哪些种植户？")
             sent = (await self.client.get("https://a/workspace")).json()["sent"][0]
-            self.assertEqual(sent["reception"][0]["text"], fact + "（BP 第2页）")
             self.assertEqual(sent["questions"][0]["answer"], fact + "（BP 第2页）")
             await self.post("b", "role", participant_role="investor")
             self.assertEqual((await self.client.post(upload, content=pdf)).status_code, 403)
@@ -220,8 +223,8 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
         project = (await self.post("b", "assign-project", id=task, name="果园"))["project"]
         await self.post("b", "assign-project", id=other, project_id=project["id"])
         with qa.database(self.recipient) as db:
-            self.assertEqual([m["id"] for m in qa.eligible(db, task, self.day)], ["legacy", "shared"])
-            self.assertEqual([m["id"] for m in qa.eligible(db, other, self.day)], ["shared"])
+            self.assertEqual([m["fact"] for m in qa.eligible(db, task, self.day)], ["仅这次借一台设备", "杭州"])
+            self.assertEqual([m["fact"] for m in qa.eligible(db, other, self.day)], ["杭州"])
         self.assertEqual(qa.thread(self.recipient, task, owner_view=True)[0]["memory"]["scope"], "invitation")
 
     async def test_unavailable_model_is_visible_and_original_invitation_can_retry(self):
@@ -258,12 +261,12 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(qa.explicit_limits("这两个月每周一天", date(2026,12,31))[1], date(2027,2,28))
         self.assertEqual(qa.explicit_limits("未来十二个月", date(2026,12,2))[1], date(2027,12,2))
 
-    async def test_opt_out_and_expiry_while_model_is_thinking(self):
+    async def test_automatic_memory_and_expiry_while_model_is_thinking(self):
         key,task = await self.invite()
         q = await self.ask(key)
         await self.post("b","answer",id=task,qid=q["id"],answer="每周一天")
         with qa.database(self.recipient) as db:
-            self.assertEqual(qa.eligible(db,task,self.day),[])
+            self.assertEqual([record["fact"] for record in qa.eligible(db,task,self.day)], ["每周一天"])
         second = await self.ask(key)
         await self.post("b","answer",id=task,qid=second["id"],answer="每周一天",
             memory=dict(topic="合作时间",fact="每周一天",scope="general",expires_on="2026-12-03"))
@@ -276,3 +279,37 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
             return candidates[0]["id"]
         with patch.object(qa,"choose_memory",side_effect=midnight):
             self.assertEqual((await self.ask(other))["author"],"handoff")
+
+    async def test_migrated_project_grant_survives_edit_and_stays_in_its_project(self):
+        _,task = await self.invite()
+        _,other = await self.invite(sender="c")
+        project = (await self.post("b","assign-project",id=task,name="茶园"))["project"]
+        await self.post("b","assign-project",id=other,project_id=project["id"])
+        with qa.database(self.recipient) as db:
+            db.execute("""INSERT INTO answer_memory(id,scope,scope_id,topic,question,fact,expires_on)
+                VALUES('v15','project',?,'客户','客户是谁？','两家茶厂',NULL)""",(project["id"],))
+        qa.initialize(self.recipient)
+        qa.initialize(self.recipient)
+        [record] = knowledge.all_memories(self.recipient)
+        self.assertEqual((record["scope_label"],record["recorded_at"]),("茶园",None))
+        self.assertEqual(knowledge.sources(self.recipient,record["scope"]),[])
+        with qa.database(self.recipient) as db:
+            self.assertEqual([r["fact"] for r in qa.eligible(db,other,self.day)],["两家茶厂"])
+        edited = knowledge.revise(self.recipient,record["id"],record["revision"],text="三家茶厂")
+        await self.post("b","assign-project",id=task,name="果园")
+        with qa.database(self.recipient) as db:
+            self.assertEqual(qa.eligible(db,task,self.day),[])
+            self.assertEqual([r["fact"] for r in qa.eligible(db,other,self.day)],["三家茶厂"])
+        knowledge.revise(self.recipient,record["id"],edited["revision"],retract=True)
+        with qa.database(self.recipient) as db:
+            self.assertEqual(qa.eligible(db,other,self.day),[])
+
+    async def test_owner_chat_retry_after_reassignment_keeps_original_scope(self):
+        _,task = await self.invite()
+        first = (await self.post("b","assign-project",id=task,name="甲项目"))["project"]
+        message = dict(id=task,qid=str(uuid4()),body="本项目只接触天使投资人")
+        await self.post("b","say",**message)
+        await self.post("b","assign-project",id=task,name="乙项目")
+        await self.post("b","say",**message)
+        [saved] = knowledge.all_memories(self.recipient)
+        self.assertEqual((saved["scope"],saved["text"]),("project:"+first["id"],message["body"]))

@@ -1,8 +1,10 @@
 """创业者本人的项目介绍，依据 BP 原文与本人回答生成。"""
 import json
+import model_usage
 import sqlite3
 from contextlib import closing
 
+import knowledge
 import clarifications as qa
 from business_plan import is_founder
 
@@ -80,7 +82,7 @@ def revise_with_answer(draft, facts, question, answer, history):
         with qa.model_client(30) as client:
             available = FA_TOOLS[:1]
             for _ in range(2):
-                response = client.chat.completions.create(
+                response = model_usage.complete(client,
                     model=qa.MODEL, messages=messages, tools=available, tool_choice="auto",
                     extra_body={"thinking": {"type": "disabled"}}, max_tokens=1500)
                 calls = response.choices[0].message.tool_calls if response.choices else None
@@ -162,3 +164,6 @@ def change(profile, project_id, op, payload):
                            (*values.values(), project_id, row["revision"]))
         if not saved.rowcount:
             raise ProjectChanged("项目已更新，请重新打开项目介绍。")
+        if op == "answer":
+            return knowledge.write_fact(db,"project:"+project_id,f"fa:{project_id}:{row['revision']}",
+                                        row["question"],payload["answer"])
