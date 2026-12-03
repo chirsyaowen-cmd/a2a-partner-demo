@@ -9,6 +9,7 @@ from uuid import uuid4
 import httpx
 
 import clarifications as qa
+import knowledge
 from partner_web import Instance, workspace
 
 
@@ -77,9 +78,11 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
         key = str(uuid4())
         with patch.object(qa, "model_json", side_effect=model):
             await self.post("a", "send", id=key, body="你的产品帮助种植户做什么？")
+            unbound = (await self.client.get("https://a/workspace")).json()["sent"][0]
+            self.assertNotIn(fact, unbound["reception"][0]["text"])
+            knowledge.bind_task(self.recipient, unbound["task"], "project:"+owner["projects"][0]["project_id"])
             await self.post("a", "ask", id=key, qid=str(uuid4()), question="服务哪些种植户？")
             sent = (await self.client.get("https://a/workspace")).json()["sent"][0]
-            self.assertEqual(sent["reception"][0]["text"], fact + "（BP 第2页）")
             self.assertEqual(sent["questions"][0]["answer"], fact + "（BP 第2页）")
             await self.post("b", "role", participant_role="investor")
             self.assertEqual((await self.client.post(upload, content=pdf)).status_code, 403)
@@ -168,12 +171,12 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(qa.explicit_limits("这两个月每周一天", date(2026,12,31))[1], date(2027,2,28))
         self.assertEqual(qa.explicit_limits("未来十二个月", date(2026,12,2))[1], date(2027,12,2))
 
-    async def test_opt_out_and_expiry_while_model_is_thinking(self):
+    async def test_automatic_memory_and_expiry_while_model_is_thinking(self):
         key,task = await self.invite()
         q = await self.ask(key)
         await self.post("b","answer",id=task,qid=q["id"],answer="每周一天")
         with qa.database(self.recipient) as db:
-            self.assertEqual(qa.eligible(db,task,self.day),[])
+            self.assertEqual([record["fact"] for record in qa.eligible(db,task,self.day)], ["每周一天"])
         second = await self.ask(key)
         await self.post("b","answer",id=task,qid=second["id"],answer="每周一天",
             memory=dict(topic="合作时间",fact="每周一天",scope="general",expires_on="2026-12-03"))

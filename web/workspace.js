@@ -33,7 +33,6 @@ function selectRoom(key) {
   localStorage.setItem("invitation-room", key);
   el("sidebar").classList.remove("open");
   el("body").value = draft().text;
-  el("save-inline").checked = false;
   notice("");
   render();
 }
@@ -60,6 +59,7 @@ async function load() {
   el("owner").textContent = snapshot.name + "的工作台";
   updateRoleButton();
   render();
+  window.refreshDiscovery?.();
 }
 function updateRoleButton() {
   const labels = {investor: "投资人", founder: "创业者"};
@@ -70,6 +70,7 @@ function updateRoleButton() {
   trigger.disabled = false;
   const founder = snapshot.participant_role === "founder";
   el("find-investors").hidden = !founder;
+  el("open-discovery").hidden = !snapshot.participant_role;
   if (!founder && el("investor-dialog").open) el("investor-dialog").close();
   el("edit-bp").hidden = !founder;
   el("edit-bp").textContent = snapshot.bp ? "我的 BP" : "上传 BP";
@@ -514,8 +515,8 @@ function drawFeed(room, sender, owner) {
   } else if (!pending) {
     const empty = node("div","","empty");
     if (owner) empty.append(avatar(owner,"person"), node("h3","向"+owner+"发起邀约"));
-    else empty.append(node("p", snapshot.participant_role === "founder" ?
-      "点击「找投资人」选择邀约对象。" : "请选择创业者身份后查找投资人。"));
+    else empty.append(node("p", snapshot.participant_role ?
+      "打开「持续发现」查看人选，选择后可以写邀约。" : "请先选择身份。"));
     feed.append(empty);
   }
   if (pending) {
@@ -527,7 +528,7 @@ function drawFeed(room, sender, owner) {
 function route(row) {
   if (!row) {
     if (draft().investor && snapshot.participant_role !== "founder") return null;
-    return draft().investor || snapshot.peer ? {op:"send", label:"新邀约"} : null;
+    return draft().discovery_match_id || draft().investor || snapshot.peer ? {op:"send", label:"新邀约"} : null;
   }
   const custom = draft().mode;
   if (row.side === "inbox") {
@@ -546,7 +547,7 @@ function render() {
   if (!snapshot) return;
   renderRooms();
   const row = active();
-  const owner = row?.side === "inbox" ? snapshot.name : row?.person || draft().investor?.name || snapshot.peer;
+  const owner = row?.side === "inbox" ? snapshot.name : row?.person || draft().discovery_name || draft().investor?.name || snapshot.peer;
   const sender = row?.side === "inbox" ? row.person : snapshot.name;
   el("room-title").textContent = row ? row.body : "新邀约";
   el("room-state").hidden = !row;
@@ -608,11 +609,6 @@ function render() {
   el("target").textContent = target?.label || (row?.task || row?.side === "inbox" ? "本次邀约已结束" : "等待投递");
   el("body").disabled = busy || !target;
   el("submit").disabled = busy || !target;
-  if (el("save-inline").dataset.question !== (target?.qid || "")) {
-    el("save-inline").checked = false;
-    el("save-inline").dataset.question = target?.qid || "";
-  }
-  el("opt-inline").hidden = target?.op !== "answer";
   el("form").classList.toggle("closed",!target);
   for (const b of tools.querySelectorAll("button")) b.disabled=busy;
 }
@@ -631,15 +627,14 @@ async function runAction(op,payload, displayText="") {
   render();
   let ok = false;
   try {
-    await post(op,payload);
+    const result = await post(op,payload);
     ok = true;
     if (displayText) drafts.delete(origin);
     if (op === "send" && selected === origin) {
       selected = "sent/"+payload.id; filter = "all"; localStorage.setItem("invitation-room",selected);
     }
     if (displayText && (selected === origin || selected === "sent/"+payload.id)) el("body").value="";
-    el("save-inline").checked=false;
-    notice("");
+    notice(result.message || "");
   } catch (error) {
     notice(error.message,true);
     if (selected === origin) drafts.set(origin,originalDraft);
@@ -672,12 +667,9 @@ el("form").onsubmit = event => {
   const text=el("body").value.trim();
   const row=active(), target=route(row);
   if (!text || !target || busy) return;
-  if (target.op === "answer" && el("save-inline").checked) {
-    openMemoryDialog(row, target.qid, text);
-    return;
-  }
   const payload={id:row?.id || draft().id, body:text};
   if (target.op === "send" && draft().investor) payload.investor_id = draft().investor.id;
+  if (target.op === "send" && draft().discovery_match_id) payload.discovery_match_id = draft().discovery_match_id;
   if (target.op === "answer") Object.assign(payload,{qid:target.qid,answer:text});
   if (target.op === "say" || target.op === "ask" || target.op === "chat")
     Object.assign(payload,{qid:draft().id,question:text,reply_to:target.reply_to});
@@ -692,46 +684,10 @@ document.addEventListener("visibilitychange",()=>{if(!document.hidden)sync();});
 load().catch(e=>notice(e.message,true));
 setInterval(()=>sync(),5000);
 
-let memoryRequest = 0;
-let memoryReply;
-async function openMemoryDialog(row,qid,answer) {
-  const request = ++memoryRequest;
-  memoryReply = {id:row.id,qid,answer};
-  el("conversation-form").reset();
-  el("dialog-question").textContent="本人原话："+answer;
-  el("memory-fields").hidden=true;
-  el("send-words").disabled=true;
-  el("dialog-notice").textContent="正在整理记忆草稿…";
-  el("conversation").showModal();
-  try {
-    const {draft:d} = await post("prepare-memory",memoryReply);
-    if (request !== memoryRequest) return;
-    el("memory-topic").value=d.topic;
-    el("memory-fact").value=d.fact;
-    el("memory-scope").value=d.scope;
-    el("memory-scope").disabled=d.project_only;
-    el("expiry").max=d.latest_expiry;
-    el("expiry").value=d.expires_on;
-    el("permanent").disabled=Boolean(d.latest_expiry);
-    el("expiry").disabled=false;
-    el("memory-fields").hidden=false;
-    el("dialog-notice").textContent="请核对可转述内容、范围和失效日期。";
-    el("send-words").disabled=false;
-  } catch(e) { if (request === memoryRequest) el("dialog-notice").textContent=e.message; }
-}
-el("close-dialog").onclick=()=>el("conversation").close();
-el("conversation").onclose=()=>{memoryRequest++;};
-el("permanent").onchange=()=>{el("expiry").disabled=el("permanent").checked;};
-el("conversation-form").onsubmit=async event=>{
-  event.preventDefault();
-  const permanent=el("permanent").checked;
-  const memory={topic:el("memory-topic").value.trim(),fact:el("memory-fact").value.trim(),
-    scope:el("memory-scope").value,expires_on:permanent ? "" : el("expiry").value,no_expiry:permanent};
-  if (!memory.topic || !memory.fact || (!permanent && !memory.expires_on)) {
-    el("dialog-notice").textContent="请填写主题、可转述内容和期限。";return;
-  }
-  el("send-words").disabled=true;
-  if (await runAction("answer",{...memoryReply,memory},memoryReply.answer)) el("conversation").close();
-  else el("dialog-notice").textContent=el("notice").textContent;
-  el("send-words").disabled=false;
+window.writeDiscoveryInvitation = match => {
+  const key = "discovery/" + match.id;
+  if (!drafts.has(key)) drafts.set(key, {id:crypto.randomUUID(), text:"", discovery_match_id:match.id, discovery_name:match.peer_name});
+  el("discovery-dialog").close();
+  selectRoom(key);
+  el("body").focus();
 };

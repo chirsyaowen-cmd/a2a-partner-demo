@@ -35,9 +35,11 @@ def initialize(data):
             db.execute("DROP TABLE business_plan")
 
 
-def sources(db):
+def sources(db, scope):
+    if not scope.startswith("project:"):
+        return []
     row = db.execute("""SELECT version, passages FROM owner.projects, owner.profile
-                        WHERE active=1 AND participant_role='founder'""").fetchone()
+                        WHERE project_id=? AND participant_role='founder'""", (scope.split(':')[1],)).fetchone()
     if not row:
         return []
     return [dict(id=f"bp:{row[0]}:{index}", topic=f"BP 第{page}页", fact=text,

@@ -6,7 +6,7 @@ import binascii
 import os
 import secrets
 import sqlite3
-from contextlib import closing
+from contextlib import asynccontextmanager, closing, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -27,6 +27,9 @@ import project_introduction
 import clarifications
 import reception
 import chat_history
+import discovery
+import knowledge
+import model_usage
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import FileResponse, JSONResponse, PlainTextResponse
 from starlette.routing import Route
@@ -49,6 +52,9 @@ class Instance:
     password: str = ""
     token: str = ""
     investor_endpoints: dict[str, str] = field(default_factory=dict)
+    directory_url: str = ""
+    discovery_interval: float = 60
+    daily_token_budget: int = 20000
 
 
 def origin(value):
@@ -80,6 +86,10 @@ def workspace(config, port):
 
         if "investor_id" not in {row[1] for row in db.execute("PRAGMA table_info(sent)")}:
             db.execute("ALTER TABLE sent ADD COLUMN investor_id TEXT")
+        columns = {row[1] for row in db.execute("PRAGMA table_info(sent)")}
+        for column in ("discovery_match_id", "owner_scope", "recipient_scope"):
+            if column not in columns:
+                db.execute(f"ALTER TABLE sent ADD COLUMN {column} TEXT")
 
         db.execute("""CREATE TABLE IF NOT EXISTS sent_questions (
             invite TEXT NOT NULL, id TEXT NOT NULL, question TEXT NOT NULL,
@@ -95,6 +105,25 @@ def workspace(config, port):
             invite TEXT NOT NULL, seq INTEGER NOT NULL, event TEXT NOT NULL, speaker TEXT NOT NULL,
             text TEXT NOT NULL, at TEXT, PRIMARY KEY(invite,seq)
         )""")
+
+    knowledge.initialize(config.data)
+    service = discovery.Discovery(config)
+    app.state.discovery = service
+    app.state.invitation_handler.discovery = service
+    original_lifespan = app.router.lifespan_context
+
+    @asynccontextmanager
+    async def lifespan(application):
+        async with original_lifespan(application):
+            worker = asyncio.create_task(service.run())
+            try:
+                yield
+            finally:
+                worker.cancel()
+                with suppress(asyncio.CancelledError):
+                    await worker
+
+    app.router.lifespan_context = lifespan
 
     async def check_access(request, call_next):
         path = request.url.path
@@ -115,7 +144,14 @@ def workspace(config, port):
                                              headers={"WWW-Authenticate": 'Basic realm="Partner workspace"'})
             if request.method == "POST" and request.headers.get("x-workspace-action") != "1":
                 return PlainTextResponse("请从本工作台发起操作", 403)
-        return await call_next(request)
+        with model_usage.context(config.data, "工作台", daily_budget=None):
+            try:
+                response = await call_next(request)
+            except model_usage.BudgetExceeded as exc:
+                return JSONResponse({"error": str(exc)}, 429)
+        if request.method == "POST" and response.status_code < 400:
+            service.wake()
+        return response
 
     async def home(request):
         return FileResponse(ROOT / "web/index.html")
@@ -166,8 +202,15 @@ def workspace(config, port):
                                  investor_options=investor_search.OPTIONS if row and row["participant_role"] == "founder" else {},
                                  screening_enabled=bool(row and row["screening_enabled"]),
                                  investor_preference=row["preference"] if row else None,
+                                 discovery_ready=bool(config.directory_url),
                                  bp=dict(filename=row["filename"], pages=row["pages"]) if row and row["filename"] else None,
                                  conditions="，".join(f"{LABELS[k]}：{saved[k]}" for k in LABELS if k in saved)))
+
+    async def discovery_snapshot(request):
+        return JSONResponse(await asyncio.to_thread(service.snapshot))
+
+    async def memories_snapshot(request):
+        return JSONResponse({"memories": await asyncio.to_thread(knowledge.all_memories, config.data)})
 
     bp_upload_slot = asyncio.Semaphore(1)
 
@@ -200,6 +243,22 @@ def workspace(config, port):
             payload = await request.json()
             if not isinstance(payload, dict):
                 raise ValueError("请求格式有误。")
+            if op == "discovery-configure":
+                await asyncio.to_thread(service.configure, payload.get("scope"), payload)
+                return JSONResponse({"message": "发现设置已保存，后台将继续处理。"})
+            if op == "discovery-answer":
+                fact = await asyncio.to_thread(service.answer, payload.get("question_id"),
+                                               clarifications.clean(payload.get("text")))
+                return JSONResponse({"message": fact.get("notice", "已记住你的回答。"), "memory": fact})
+            if op in ("discovery-ignore", "discovery-retry"):
+                operation = service.ignore if op == "discovery-ignore" else service.retry
+                await asyncio.to_thread(operation, payload.get("match_id"))
+                return JSONResponse({"message": "已暂不考虑此人选。" if op == "discovery-ignore" else "已安排重试。"})
+            if op in ("memory-edit", "memory-retract"):
+                options = {key: payload[key] for key in ("text", "shared", "expires_on") if key in payload}
+                fact = await asyncio.to_thread(knowledge.revise, config.data, payload.get("id"),
+                                               payload.get("revision"), retract=op == "memory-retract", **options)
+                return JSONResponse({"message": "已撤回这条记忆。" if op == "memory-retract" else "记忆已更新。", "memory": fact})
             if op == "role":
                 participant_role = payload.get("participant_role")
                 if participant_role not in PARTICIPANT_ROLES:
@@ -278,9 +337,9 @@ def workspace(config, port):
                 return JSONResponse({"message": "项目介绍已保存。"})
             if op == "say":
                 msg_id = str(UUID(str(payload.get("qid", ""))))
-                await asyncio.to_thread(chat_history.owner_message, config.data, key, msg_id,
-                                        clarifications.clean(payload.get("body")))
-                return JSONResponse({"message":"已发送"})
+                fact = await asyncio.to_thread(chat_history.owner_message, config.data, key, msg_id,
+                                               clarifications.clean(payload.get("body")))
+                return JSONResponse({"message": fact["notice"]})
             if op in ("answer", "prepare-memory"):
                 qid = str(UUID(str(payload.get("qid",""))))
                 answer = clarifications.clean(payload.get("answer"))
@@ -290,8 +349,9 @@ def workspace(config, port):
                         raise ValueError("本机没有这个待答问题。")
                     draft = await asyncio.to_thread(clarifications.draft_memory, question["question"], answer)
                     return JSONResponse({"draft":draft})
-                await asyncio.to_thread(clarifications.save_answer, config.data,key,qid,answer,payload.get("memory"))
-                return JSONResponse({"message":"本人答复已保存，可由发起方查看。"})
+                fact = await asyncio.to_thread(clarifications.save_answer, config.data,key,qid,answer,payload.get("memory"))
+                message = fact.get("notice") if isinstance(fact, dict) else None
+                return JSONResponse({"message": message or "已记住你的回答，对方可以查看。"})
             if op == "reply":
                 choice = payload.get("choice")
                 if choice not in ("接受", "拒绝"):
@@ -306,18 +366,29 @@ def workspace(config, port):
                     if not isinstance(body, str) or not 1 <= len(body.strip()) <= 2000:
                         raise ValueError("请输入 1 至 2000 字的邀约正文。")
                     url, name = config.peer_url, config.peer_name
-                    if investor_id is not None:
+                    discovery_match_id = payload.get("discovery_match_id")
+                    owner_scope = recipient_scope = None
+                    if discovery_match_id:
+                        target = service.recipient(discovery_match_id)
+                        url, name = target["url"], target["name"]
+                        owner_scope = target["scope"]
+                        recipient_scope = "investor" if owner_scope.startswith("project:") else "project:" + target["project_id"]
+                    elif investor_id is not None:
                         person = next((p for p in investor_search.PROFILES if p["id"] == investor_id), None)
                         if not person or investor_id not in config.investor_endpoints:
                             raise ValueError("此投资人尚未配置可用的 Agent 地址。")
                         url, name = config.investor_endpoints[investor_id], person["name"]
                     if not url:
                         raise ValueError("请先选择要联系的投资人。")
-                    db.execute("INSERT OR IGNORE INTO sent(id,peer_url,peer_name,body,investor_id) VALUES(?,?,?,?,?)",
-                               (key, url, name, body.strip(), investor_id))
-                row = db.execute("SELECT peer_url,body,task_id,investor_id FROM sent WHERE id=?", (key,)).fetchone()
-                if not row or row[0] != (config.investor_endpoints.get(row[3]) if row[3] else config.peer_url):
+                    db.execute("""INSERT OR IGNORE INTO sent(id,peer_url,peer_name,body,investor_id,
+                        discovery_match_id,owner_scope,recipient_scope) VALUES(?,?,?,?,?,?,?,?)""",
+                               (key, url, name, body.strip(), investor_id, discovery_match_id, owner_scope, recipient_scope))
+                row = db.execute("""SELECT peer_url,body,task_id,investor_id,discovery_match_id,
+                    owner_scope,recipient_scope FROM sent WHERE id=?""", (key,)).fetchone()
+                if not row or (not row[4] and row[0] != (config.investor_endpoints.get(row[3]) if row[3] else config.peer_url)):
                     raise ValueError("当前对端没有对应的发件记录。")
+                if op == "send" and row[4] != discovery_match_id:
+                    raise ValueError("同一邀约编号不能更换收件人。")
                 if op == "send" and row[3] != investor_id:
                     raise ValueError("同一邀约编号不能更换收件人。")
                 if op == "send" and row[1] != body.strip():
@@ -354,7 +425,7 @@ def workspace(config, port):
                 elif row[2] and op != "opening":
                     task = await client.get_task(GetTaskRequest(id=row[2]))
                 else:
-                    task = await deliver(client, row[1], key, config.name)
+                    task = await deliver(client, row[1], key, config.name, recipient_scope=row[6])
             metadata = MessageToDict(task.metadata)
             turns = metadata.get("reception", [])
             if op == "chat" and not any(t["id"] == qid for t in turns):
@@ -379,10 +450,21 @@ def workspace(config, port):
                         WHERE invite=? AND id=? AND author IN ('unconfirmed','handoff')""",
                         (q.get("answer"),q["author"],key,q["id"]))
             if op in ("ask","chat"):
+                if op == "chat":
+                    scope = row[5] or "invitation:" + key
+                    with closing(sqlite3.connect(outbox)) as db:
+                        previous = db.execute("SELECT text FROM sent_turns WHERE invite=? AND id=?",
+                                              (key, reply_to)).fetchone()
+                    await asyncio.to_thread(knowledge.capture, config.data, scope, "sent:" + key + ":" + qid,
+                                            question, question=previous[0] if previous else "", shared=bool(row[5]))
                 return JSONResponse({"message":"消息已送达。"})
             return JSONResponse({"message": "已查看答复" if op == "refresh" else "邀约已送达"})
         except (ValueError, TypeError) as exc:
             return JSONResponse({"error": str(exc)}, 400)
+        except PermissionError as exc:
+            return JSONResponse({"error": str(exc)}, 403)
+        except model_usage.BudgetExceeded as exc:
+            return JSONResponse({"error": str(exc)}, 429)
         except (TaskNotFoundError, InvalidParamsError) as exc:
             if op == "chat":
                 with closing(sqlite3.connect(outbox)) as db, db:
@@ -400,6 +482,8 @@ def workspace(config, port):
 
     app.add_middleware(BaseHTTPMiddleware, dispatch=check_access)
     app.routes.extend([Route("/", home), Route("/workspace", snapshot),
+                       Route("/workspace/discovery", discovery_snapshot),
+                       Route("/workspace/memories", memories_snapshot),
                        Route("/workspace/bp", upload_bp, methods=["POST"]),
                        Route("/workspace/{op}", action, methods=["POST"])])
     app.mount("/assets", StaticFiles(directory=ROOT / "web"), name="assets")
@@ -417,10 +501,16 @@ def main():
     parser.add_argument("--data", type=Path, default=os.getenv("PARTNER_DATA"))
     parser.add_argument("--investor-endpoint", action="append", default=[], metavar="ID=URL",
                         help="为模拟候选人配置 A2A 站点，可多次指定")
+    parser.add_argument("--directory-url", default=os.getenv("PARTNER_DIRECTORY_URL", ""), help="共享候选目录地址")
+    parser.add_argument("--discovery-interval", type=float, default=60, help="后台检查间隔（秒）")
+    parser.add_argument("--daily-token-budget", type=int, default=20000, help="每天模型 token 预算")
     args = parser.parse_args()
     try:
         public = origin(args.public_url or f"http://127.0.0.1:{args.port}")
         peer = origin(args.peer_url) if args.peer_url else ""
+        directory_url = origin(args.directory_url) if args.directory_url else ""
+        if args.discovery_interval < 0.1 or args.daily_token_budget < 1:
+            parser.error("检查间隔须至少 0.1 秒，模型预算须为正数。")
         endpoints = {}
         ids = {p["id"] for p in investor_search.PROFILES}
         for item in args.investor_endpoint:
@@ -431,15 +521,16 @@ def main():
             if url == public or url in endpoints.values():
                 parser.error("各位投资人须使用各自独立的站点地址。")
             endpoints[investor_id] = url
-        if bool(peer) != bool(args.peer_name) or not (peer or endpoints):
-            parser.error("请设置对端名称和地址，或用 --investor-endpoint 指定候选人站点。")
+        if bool(peer) != bool(args.peer_name) or not (peer or endpoints or directory_url):
+            parser.error("请设置共享目录地址、对端地址或候选人站点。")
     except ValueError as exc:
         parser.error(str(exc))
     if public == peer:
         parser.error("自己的公开地址和对方地址须指向两个不同实例。")
-    config = Instance(args.name, args.peer_name, public, peer,
+    config = Instance(args.name, args.peer_name or "", public, peer,
                       args.data or ROOT / ".data/instances" / str(args.port),
-                      os.getenv("PARTNER_OWNER_PASSWORD", ""), os.getenv("PARTNER_LINK_TOKEN", ""), endpoints)
+                      os.getenv("PARTNER_OWNER_PASSWORD", ""), os.getenv("PARTNER_LINK_TOKEN", ""), endpoints,
+                      directory_url, args.discovery_interval, args.daily_token_budget)
     local_hosts = {"127.0.0.1", "::1", "localhost"}
     if (args.host not in local_hosts or urlsplit(public).hostname not in local_hosts) and not (config.password and config.token):
         parser.error("对外监听时，请设置工作台密码 PARTNER_OWNER_PASSWORD 和对端凭据 PARTNER_LINK_TOKEN。")

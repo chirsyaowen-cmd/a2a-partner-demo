@@ -74,10 +74,12 @@ async def peer_client(base_url, token=None, skill=SKILL):
             await client.close()
 
 
-async def deliver(client, body, invite_id, sender=None):
+async def deliver(client, body, invite_id, sender=None, *, recipient_scope=None):
     message = new_text_message(body, role=Role.ROLE_USER, context_id=invite_id)
     if sender:
         message.metadata.update({"sender": sender})
+    if recipient_scope:
+        message.metadata.update({"recipient_scope": recipient_scope})
     async for event in client.send_message(SendMessageRequest(message=message)):
         if event.HasField("task") and event.task.status.state in STATUS_TEXT:
             return event.task
@@ -103,6 +105,7 @@ class InvitationHandler(DefaultRequestHandler):
     def __init__(self, data, name, screening_enabled=False, **kwargs):
         super().__init__(**kwargs)
         self.screening_enabled = screening_enabled
+        self.discovery = None
         self.data = data
         self.name = name
         self.turn_locks = WeakValueDictionary()
@@ -117,6 +120,18 @@ class InvitationHandler(DefaultRequestHandler):
 
     async def on_message_send(self, params, context):
         message = params.message
+        if dict(message.metadata).get("kind") == "continuous-discovery":
+            if self.discovery is None or message.task_id or message.role != Role.ROLE_USER:
+                raise InvalidParamsError(message="此工作台尚未开启持续发现。")
+            try:
+                payload = json.loads(get_message_text(message))
+                if not isinstance(payload, dict):
+                    raise ValueError("自动追问格式有误。")
+                result = await self.discovery.receive(payload)
+            except (ValueError, TypeError, PermissionError) as exc:
+                raise InvalidParamsError(message=str(exc)) from exc
+            return new_text_message(json.dumps(result, ensure_ascii=False), role=Role.ROLE_AGENT,
+                                    context_id=message.context_id)
         if dict(message.metadata).get("kind") == screening.SKILL:
             if not self.screening_enabled or message.task_id or message.role != Role.ROLE_USER:
                 raise InvalidParamsError(message="此请求不支持融资初筛。")
@@ -164,6 +179,13 @@ class InvitationHandler(DefaultRequestHandler):
                 params.configuration.return_immediately = False
                 task = await super().on_message_send(params, context)
         if task.status.state == WAITING:
+            scope = dict(message.metadata).get("recipient_scope")
+            if scope:
+                import knowledge
+                try:
+                    knowledge.bind_task(self.data, task.id, scope)
+                except ValueError as exc:
+                    raise InvalidParamsError(message=str(exc)) from exc
             async with self.turn_locks.setdefault(task.id, asyncio.Lock()):
                 await asyncio.to_thread(reception.receive, self.data, task.id, "opening",
                                         get_message_text(message), self.name)
@@ -201,12 +223,18 @@ def candidate_app(data, port, *, name="小林", public_url=None, screening_enabl
             await engine.dispose()
 
     async def public_card(base):
-        if not screening_enabled or not screening.preference(data):
+        has_screening = screening_enabled and screening.preference(data)
+        has_discovery = handler.discovery is not None and bool(handler.discovery.config.directory_url)
+        if not has_screening and not has_discovery:
             return base
         advertised = AgentCard()
         advertised.CopyFrom(base)
-        advertised.skills.add(id=screening.SKILL, name="融资初筛", description="根据当前委托核对项目摘要，可追问一次",
-                              tags=["融资初筛"])
+        if has_screening:
+            advertised.skills.add(id=screening.SKILL, name="融资初筛", description="根据当前委托核对项目摘要，可追问一次",
+                                  tags=["融资初筛"])
+        if has_discovery:
+            advertised.skills.add(id="continuous-discovery", name="持续发现与自动追问",
+                                  description="按项目核对资料，必要时询问本人并返回答复", tags=["持续发现"])
         return advertised
 
     app = Starlette(routes=[
@@ -214,6 +242,7 @@ def candidate_app(data, port, *, name="小林", public_url=None, screening_enabl
         create_jsonrpc_routes(handler, rpc_url="/a2a"),
     ], lifespan=lifespan)
     app.state.task_store = store
+    app.state.invitation_handler = handler
     return app
 
 

@@ -1,6 +1,8 @@
 """本人的澄清答复与获准复用的答复。同一邀约中的历史消息始终保留。"""
 import business_plan
 import chat_history
+import model_usage
+import knowledge
 import calendar
 import json
 import logging
@@ -38,7 +40,7 @@ def database(data):
 
 
 def initialize(data):
-    business_plan.initialize(data)
+    knowledge.initialize(data)
     with database(data) as db:
         db.executescript("""
             CREATE TABLE IF NOT EXISTS questions (
@@ -52,6 +54,16 @@ def initialize(data):
                 UNIQUE(project,topic)
             );
         """)
+
+        # Older installations already obtained consent for these exact quotations.
+        for old in db.execute("SELECT * FROM answer_memory"):
+            scope = "invitation:"+old["project"] if old["project"] else "general"
+            event = "legacy:" + old["id"]
+            if not db.execute("SELECT 1 FROM knowledge_events WHERE event_id=?", (event,)).fetchone():
+                saved = knowledge.write_fact(db,scope,event,old["question"],old["fact"],topic=old["topic"],
+                                     shared=False,expires_on=old["expires_on"])
+                db.execute("INSERT OR IGNORE INTO invitation_fact_grants VALUES(?,?,?)",
+                           (saved["id"],saved["revision"],old["project"]))
 
 
 def clean(value, maximum=2000):
@@ -82,16 +94,16 @@ def model_client(timeout):
 def model_json(instructions, payload, *, max_tokens=450, timeout=7):
     try:
         with model_client(timeout) as client:
-            response = client.chat.completions.create(
-                model=MODEL, messages=[{"role":"system", "content":instructions},
+            response = model_usage.complete(client,
+                model=MODEL, messages=[{"role":"system", "content":instructions + "\n请只返回有效的 JSON 对象。"},
                                        {"role":"user", "content":json.dumps(payload, ensure_ascii=False)}],
                 max_tokens=max_tokens, response_format={"type":"json_object"},
                 extra_body={"thinking":{"type":"disabled"}},
             )
         result = json.loads(response.choices[0].message.content or "{}")
         return result if isinstance(result, dict) else {}
-    except (APIError, ValueError, TypeError):
-        logger.info("DeepSeek 未提供可用建议，本次交由本人确认。")
+    except (APIError, ValueError, TypeError) as exc:
+        logger.info("DeepSeek 未提供可用建议（%s），本次交由本人确认。", type(exc).__name__)
         return {}
 
 
@@ -142,14 +154,17 @@ def draft_memory(question, answer):
 
 
 def eligible(db, task, day):
-    # 项目专属事实优先。过期记录不能进入模型输入或再次被发送。
-    rows = db.execute("""SELECT id,topic,question,fact,expires_on FROM answer_memory
-        WHERE project IN ('',?) AND (expires_on IS NULL OR expires_on>?)
-        ORDER BY (project=?) DESC, rowid DESC""", (task, day.isoformat(), task))
+    scope = knowledge.scope_of(db,task)
+    records = db.execute("""SELECT k.* FROM knowledge_current k WHERE
+        (k.scope IN (?, ?, 'general')) AND NOT k.retracted AND (k.expires_on IS NULL OR k.expires_on>?)
+        AND (k.shared OR EXISTS (SELECT 1 FROM invitation_fact_grants g
+            WHERE g.fact_id=k.id AND g.revision=k.revision AND g.task IN ('',?)))
+        ORDER BY (k.scope='general'),k.topic,k.id""", (scope,"invitation:"+task,day.isoformat(),task))
     by_topic = {}
-    for row in rows:
-        by_topic.setdefault(row["topic"], dict(row))
-    return list(by_topic.values()) + business_plan.sources(db)
+    for record in records:
+        by_topic.setdefault(record["topic"],dict(id=f"{record['id']}:{record['revision']}",
+            topic=record["topic"],question=record["question"],fact=record["text"],expires_on=record["expires_on"]))
+    return list(by_topic.values()) + business_plan.sources(db,scope)
 
 
 def quote(source):
@@ -213,7 +228,10 @@ def save_answer(data, task, question_id, answer, memory=None):
             raise ValueError("本机收件箱里没有这个问题。")
         if row["author"] != "handoff":
             if row["author"] == "owner" and row["answer"] == answer and row["consent"] == consent:
-                return
+                event = "answer:" + task + ":" + question_id
+                saved = db.execute("""SELECT k.* FROM knowledge_events e JOIN knowledge_current k
+                    ON e.fact_id=k.id WHERE e.event_id=?""", (event,)).fetchone()
+                return knowledge.public_fact(saved) if saved else None
             raise ValueError("这个问题已经有答复了。")
         if memory is not None:
             if not isinstance(memory, dict) or memory.get("scope") not in ("general","project"):
@@ -228,11 +246,15 @@ def save_answer(data, task, question_id, answer, memory=None):
                 raise ValueError("请选择失效日期，或明确选择长期有效。")
             if (expiry and expiry <= start) or (bound and (not expiry or expiry > bound)):
                 raise ValueError("失效日期应晚于今天，并在本人答复限定的期限内。")
-            project = task if memory["scope"] == "project" else ""
-            db.execute("""INSERT INTO answer_memory VALUES(?,?,?,?,?,?)
-                ON CONFLICT(project,topic) DO UPDATE SET id=excluded.id, question=excluded.question,
-                fact=excluded.fact, expires_on=excluded.expires_on""",
-                (str(uuid4()),project,topic,row["question"],fact,expiry.isoformat() if expiry else None))
+        scope = knowledge.scope_of(db,task)
+        if memory and memory["scope"] == "general":
+            scope = "general"
+        saved = knowledge.write_fact(db,scope,"answer:" + task + ":" + question_id,
+            row["question"],fact if memory else answer,topic=topic if memory else None,
+            shared=False,expires_on=expiry.isoformat() if memory and expiry else None)
+        db.execute("INSERT OR IGNORE INTO invitation_fact_grants VALUES(?,?,?)",
+                   (saved["id"],saved["revision"],"" if memory and memory["scope"]=="general" else task))
         db.execute("UPDATE questions SET answer=?, author='owner', consent=? WHERE task=? AND id=?",
                    (answer, consent, task, question_id))
         chat_history.append(db, task, "answer:" + question_id, "owner", answer)
+        return saved

@@ -1,5 +1,7 @@
 """邀约内的公开发言按收件方落库顺序排列。私有草稿和记忆授权不进入聊天记录。"""
 import sqlite3
+
+import knowledge
 from contextlib import closing
 from datetime import datetime, timezone
 
@@ -67,15 +69,17 @@ def messages(data, task):
 
 
 def owner_message(data, task, key, text):
-    with closing(sqlite3.connect(data / "inbox.sqlite")) as db, db:
+    from clarifications import database
+    with database(data) as db:
         db.execute("BEGIN IMMEDIATE")
         event = "owner:" + key
         old = db.execute("SELECT text FROM chat_messages WHERE task=? AND event=?", (task, event)).fetchone()
         if old:
             if old[0] != text:
                 raise ValueError("不能替换已经发出的消息。")
-            return
+            return knowledge.write_fact(db,knowledge.scope_of(db,task),task+":"+event,"",text,pending=True)
         row = db.execute("SELECT json_extract(status,'$.state') FROM tasks WHERE id=?", (task,)).fetchone()
         if not row or row[0] != "TASK_STATE_INPUT_REQUIRED":
             raise ValueError("请在自己的待答复邀约中发言。")
         append(db, task, event, "owner", text)
+        return knowledge.write_fact(db,knowledge.scope_of(db,task),task+":"+event,"",text,pending=True)
