@@ -169,7 +169,7 @@ async function findInvestors(directory) {
       if (person.reachable) card.append(button("给" + person.name + "写邀约", () => {
         el("investor-dialog").close();
         const key = ["new", person.id, project?.project_id, project?.revision].join("/");
-        if (!drafts.has(key)) drafts.set(key, {id:crypto.randomUUID(), text:introduction, investor:person});
+        if (!drafts.has(key)) drafts.set(key, {id:crypto.randomUUID(), text:introduction, investor:person, project_id:project?.project_id});
         selectRoom(key);
         el("body").focus();
       }, "action"));
@@ -556,7 +556,7 @@ function drawFeed(room, sender, owner) {
     }
   }
   const pending = sending?.room === selected ? sending : null;
-  const signature = JSON.stringify([selected,owner,snapshot.participant_role,events,room?.state,room?.body,pending]);
+  const signature = JSON.stringify([selected,owner,snapshot.participant_role,events,room?.state,room?.body,room?.screening,pending]);
   if (signature === feedSignature) return;
   const switching = feed.dataset.room !== selected;
   const stick = switching || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 90;
@@ -569,10 +569,10 @@ function drawFeed(room, sender, owner) {
     bubble(feed,sender,"human",room.body,room.side === "sent");
     for (const e of events) {
       if (e.speaker === "system") { feed.append(node("div",e.text,"system")); continue; }
-      const isAI = e.speaker === "agent";
-      const name = e.speaker === "sender" ? sender : owner;
+      const isAI = e.speaker === "agent" || e.speaker === "sender_agent";
+      const name = ["sender","sender_agent"].includes(e.speaker) ? sender : owner;
       const mine = !isAI && (e.speaker === "sender" ? room.side === "sent" : room.side === "inbox");
-      bubble(feed,isAI ? owner + "的代理人" : name,isAI ? "agent" : "human",e.text,mine,e.at);
+      bubble(feed,isAI ? name + "的代理人" : name,isAI ? "agent" : "human",e.text,mine,e.at);
       if (room.side === "inbox" && e.event?.startsWith("answer:")) {
         const memory = room.questions.find(q => "answer:"+q.id === e.event)?.memory;
         if (memory) {
@@ -582,6 +582,11 @@ function drawFeed(room, sender, owner) {
             (memory.expires_on ? memory.expires_on+" 起停用" : "长期有效")+"）","system"));
         }
       }
+    }
+    if (room.screening) {
+      const labels = {fit:"建议见面", mismatch:"建议暂缓", ask:"待确认", unknown:"待确认", unavailable:"初筛暂未完成"};
+      const detail = room.screening.status === "ask" ? "正在核实：" + room.screening.reason : room.screening.reason;
+      feed.append(node("div", "仅自己可见 · " + labels[room.screening.status] + "。"+ detail, "system"));
     }
     if (["已接受","已拒绝"].includes(room.state))
       feed.append(node("div",owner+"（真人）"+room.state+"邀约","system"));
@@ -641,6 +646,7 @@ function render() {
   const add = (label, op, payload, style) => tools.append(button(label,
     () => runAction(op,{id:row.id,...payload}),style));
   if (row?.side === "inbox" && row.state === "等待答复") {
+    if (row.screening?.status === "unavailable") add("重试初筛","retry-invitation-screening",{});
     add("接受邀约","reply",{choice:"接受"},"accent");
     add("拒绝邀约","reply",{choice:"拒绝"});
   }
@@ -648,7 +654,8 @@ function render() {
   if (row?.side === "sent" && row.task && row.state === "等待答复") {
     const last = row.reception?.at(-1);
     if (!last) add("获取代理人回复","opening");
-    else if (["unavailable","unconfirmed"].includes(last.kind))
+    else if (["unavailable","unconfirmed"].includes(last.kind) &&
+             !row.messages?.some(e => e.speaker === "sender_agent" && e.event === "turn:"+last.id+":input"))
       add("重试代理人回复",last.id === "opening" ? "opening" : "chat",
         {qid:last.id,question:last.body,reply_to:last.reply_to});
     if (last?.kind === "ask")
@@ -666,10 +673,13 @@ function render() {
       draft().mode = draft().mode === "note" ? null : "note"; render(); el("body").focus();
     }));
   if (!row && snapshot.participant_role === "founder") {
-    for (const project of snapshot.projects.filter(p => p.status === "confirmed"))
+    for (const project of snapshot.projects.filter(p => p.status === "confirmed" &&
+         (!draft().discovery_match_id || "project:"+p.project_id === draft().scope)))
       tools.append(button("使用项目介绍 · " + project.filename, () => {
+        draft().project_id = project.project_id;
         el("body").value = project.introduction;
         el("body").oninput();
+        render();
         el("body").focus();
       }));
   }
@@ -688,7 +698,10 @@ function render() {
     }));
   }
   const target = route(row);
-  el("target").textContent = target?.label || (row?.task || row?.side === "inbox" ? "本次邀约已结束" : "等待投递");
+  const draftProject = target?.op === "send" && snapshot.projects.find(p =>
+    p.project_id === draft().project_id || "project:"+p.project_id === draft().scope);
+  el("target").textContent = draftProject ? "新邀约 · 代答可引用 " + draftProject.filename :
+    target?.label || (row?.task || row?.side === "inbox" ? "本次邀约已结束" : "等待投递");
   el("body").disabled = busy || !target;
   el("submit").disabled = busy || !target;
   el("form").classList.toggle("closed",!target);
@@ -752,6 +765,7 @@ el("form").onsubmit = event => {
   const payload={id:row?.id || draft().id, body:text};
   if (target.op === "send" && draft().investor) payload.investor_id = draft().investor.id;
   if (target.op === "send" && draft().discovery_match_id) payload.discovery_match_id = draft().discovery_match_id;
+  if (target.op === "send" && draft().project_id && !draft().discovery_match_id) payload.project_id = draft().project_id;
   if (target.op === "answer") Object.assign(payload,{qid:target.qid,answer:text});
   if (target.op === "say" || target.op === "ask" || target.op === "chat")
     Object.assign(payload,{qid:draft().id,question:text,reply_to:target.reply_to});
@@ -768,7 +782,8 @@ setInterval(()=>sync(),5000);
 
 window.writeDiscoveryInvitation = match => {
   const key = "discovery/" + match.id;
-  if (!drafts.has(key)) drafts.set(key, {id:crypto.randomUUID(), text:"", discovery_match_id:match.id, discovery_name:match.peer_name});
+  if (!drafts.has(key)) drafts.set(key, {id:crypto.randomUUID(), text:"", discovery_match_id:match.id,
+                                         discovery_name:match.peer_name, scope:match.scope});
   el("discovery-dialog").close();
   selectRoom(key);
   el("body").focus();
