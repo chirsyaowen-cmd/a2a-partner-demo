@@ -9,6 +9,7 @@ from uuid import uuid4
 import httpx
 
 import clarifications as qa
+import projects
 from partner_web import Instance, workspace
 
 
@@ -22,7 +23,7 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
         self.stack.enter_context(patch.object(qa, "today", side_effect=lambda: self.day))
         self.stack.enter_context(patch.object(qa, "model_json", return_value={}))
         apps = {}
-        for name, other, path in (("a","b",root/"a"), ("b","a",self.recipient)):
+        for name, other, path in (("a","b",root/"a"), ("b","a",self.recipient), ("c","b",root/"c")):
             cfg = Instance(name,other,"https://"+name,"https://"+other,path)
             apps[name] = workspace(cfg,8765)
             await self.stack.enter_async_context(apps[name].router.lifespan_context(apps[name]))
@@ -39,16 +40,16 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res.status_code,200,res.text)
         return res.json()
 
-    async def invite(self):
+    async def invite(self, sender="a"):
         key = str(uuid4())
-        await self.post("a","send",id=key,body="周末一起调板吗？")
-        page = (await self.client.get("https://a/workspace")).json()
+        await self.post(sender,"send",id=key,body="周末一起调板吗？")
+        page = (await self.client.get(f"https://{sender}/workspace")).json()
         return key,next(row["task"] for row in page["sent"] if row["id"] == key)
 
-    async def ask(self, key, qid=None):
+    async def ask(self, key, qid=None, sender="a"):
         qid = qid or str(uuid4())
-        await self.post("a","ask",id=key,qid=qid,question="每周能投入几天？")
-        page = (await self.client.get("https://a/workspace")).json()
+        await self.post(sender,"ask",id=key,qid=qid,question="每周能投入几天？")
+        page = (await self.client.get(f"https://{sender}/workspace")).json()
         row = next(r for r in page["sent"] if r["id"] == key)
         self.assertEqual(row["state"],"等待答复")
         return next(q for q in row["questions"] if q["id"] == qid)
@@ -86,8 +87,35 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone((await self.client.get("https://b/workspace")).json()["bp"])
             self.assertEqual((await self.ask(key))["author"], "handoff")
 
+    async def test_project_assignment_and_bp_share_one_project_id(self):
+        await self.post("b", "role", participant_role="founder")
+        pdf = (Path(__file__).parent / "fixtures/orchard-bp.pdf").read_bytes()
+        upload = "https://b/workspace/bp"
+        bp = await self.client.post(upload, params={"name":"果园.pdf"}, content=pdf)
+        self.assertEqual(bp.status_code, 200)
+        orchard_id = bp.headers["X-Project-Id"]
+        _, task = await self.invite()
+        orchard = (await self.post("b", "assign-project", id=task, project_id=orchard_id))["project"]
+        self.assertEqual(orchard["name"], "果园.pdf")
+        tea = (await self.post("b", "assign-project", id=task, name="茶园"))["project"]
+        with qa.database(self.recipient) as db:
+            self.assertEqual(qa.eligible(db, task, self.day), [])
+        snapshot = (await self.client.get("https://b/workspace")).json()
+        self.assertCountEqual(snapshot["assignment_projects"], [orchard, tea])
+        material = next(p for p in snapshot["projects"] if p["project_id"] == tea["id"])
+        bp = await self.client.post(upload, params={"name":"茶园.pdf", "project":tea["id"],
+                                    "revision":material["revision"]}, content=pdf)
+        self.assertEqual(bp.status_code, 200)
+        self.assertEqual(bp.headers["X-Project-Id"], tea["id"])
+        await self.post("b", "assign-project", id=task, project_id=orchard_id)
+        with qa.database(self.recipient) as db:
+            sources = qa.eligible(db, task, self.day)
+            self.assertTrue(sources)
+            self.assertTrue(all(s["id"].startswith(f"bp:{orchard_id}:") for s in sources))
+
     async def test_consent_owner_handoff_scope_and_expiry(self):
         key, task = await self.invite()
+        project = (await self.post("b", "assign-project", id=task, name="果园传感器"))["project"]
         first = await self.ask(key)
         self.assertEqual(first["author"],"handoff")
         self.assertEqual(await self.ask(key, first["id"]),first)
@@ -96,6 +124,7 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
         fields = dict(id=task,qid=first["id"],answer=msg)
         draft = (await self.post("b","prepare-memory",**fields))["draft"]
         self.assertEqual((draft["scope"],draft["expires_on"]),("project","2027-02-02"))
+        self.assertEqual(draft["project_id"], project["id"])
         bad = await self.client.post("https://b/workspace/answer",json={**fields,"memory":{**draft,"scope":"general"}})
         self.assertEqual(bad.status_code,400)
         await self.post("b","answer",**fields,memory=draft)
@@ -109,10 +138,21 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(qa,"choose_memory",side_effect=lambda q,m: m[0]["id"] if m else None):
             reused = await self.ask(key)
             self.assertEqual(reused["author"],"agent")
-            other,_ = await self.invite()
-            self.assertEqual((await self.ask(other))["author"],"handoff")
+            other, other_task = await self.invite(sender="c")
+            self.assertEqual((await self.ask(other, sender="c"))["author"], "handoff")
+            await self.post("b", "assign-project", id=other_task, name="另一项目")
+            self.assertEqual((await self.ask(other, sender="c"))["author"], "handoff")
+            await self.post("b", "assign-project", id=other_task, project_id=project["id"])
+            shared = await self.ask(other, sender="c")
+            self.assertEqual((shared["author"], shared["answer"]), ("agent", reused["answer"]))
+            owner = (await self.client.get("https://b/workspace")).json()
+            self.assertEqual({(r["person"], r["project_id"]) for r in owner["inbox"]},
+                             {("a", project["id"]), ("c", project["id"])})
+            peer = (await self.client.get("https://c/workspace")).json()
+            self.assertEqual(peer["projects"], [])
+            self.assertNotIn("果园传感器", str(peer))
             self.day = date(2027,2,2)
-            self.assertEqual((await self.ask(key))["author"],"handoff")
+            self.assertEqual((await self.ask(other, sender="c"))["author"],"handoff")
         self.assertEqual(qa.thread(self.recipient,task)[0]["answer"],msg)
 
     async def test_first_message_has_a_model_reply_and_sender_can_answer(self):
@@ -133,6 +173,56 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([t["kind"] for t in inbox["reception"]],["ask","handoff"])
             self.assertEqual(model.call_count,2)
             self.assertEqual(inbox["state"],"等待答复")
+
+    async def test_reassignment_rechecks_draft_and_inflight_quote(self):
+        key, task = await self.invite()
+        q = await self.ask(key)
+        fields = dict(id=task, qid=q["id"], answer="本项目每周一天。")
+        first = (await self.post("b", "assign-project", id=task, name="果园"))["project"]
+        draft = (await self.post("b", "prepare-memory", **fields))["draft"]
+        draft["no_expiry"] = True
+        second = (await self.post("b", "assign-project", id=task, name="茶园"))["project"]
+        stale = await self.client.post("https://b/workspace/answer", json={**fields, "memory":draft})
+        self.assertEqual(stale.status_code, 400)
+        self.assertEqual(qa.thread(self.recipient, task)[0]["author"], "handoff")
+        await self.post("b", "assign-project", id=task, project_id=first["id"])
+        await self.post("b", "answer", **fields, memory=draft)
+
+        def change_project(question, candidates):
+            self.assertEqual([m["fact"] for m in candidates], [fields["answer"]])
+            with qa.database(self.recipient) as db:
+                projects.assign(db, task, {"project_id": second["id"]})
+            return candidates[0]["id"]
+        with patch.object(qa, "choose_memory", side_effect=change_project):
+            self.assertEqual((await self.ask(key))["author"], "handoff")
+        qa.initialize(self.recipient)
+        with qa.database(self.recipient) as db:
+            self.assertEqual(projects.for_task(db, task), second)
+            self.assertEqual(qa.eligible(db, task, self.day), [])
+            projects.assign(db, task, {"project_id": first["id"]})
+            self.assertEqual([m["fact"] for m in qa.eligible(db, task, self.day)], [fields["answer"]])
+
+    async def test_upgrade_keeps_old_consent_within_original_invitation(self):
+        _, task = await self.invite()
+        _, other = await self.invite(sender="c")
+        with qa.database(self.recipient) as db:
+            db.execute("DROP TABLE answer_memory")
+            db.execute("""CREATE TABLE answer_memory (id TEXT PRIMARY KEY, project TEXT, topic TEXT,
+                question TEXT, fact TEXT, expires_on TEXT, UNIQUE(project,topic))""")
+            db.executemany("INSERT INTO answer_memory VALUES(?,?,?,?,?,?)", [
+                ("legacy", task, "设备", "什么设备？", "仅这次借一台设备", None),
+                ("shared", "", "地点", "在哪？", "杭州", None)])
+            db.execute("""INSERT INTO questions(task,id,question,answer,author,consent)
+                VALUES(?,?,'什么设备？','仅这次借一台设备','owner','{"scope":"project","fact":"仅这次借一台设备"}')""",
+                (task, str(uuid4())))
+        qa.initialize(self.recipient)
+        qa.initialize(self.recipient)
+        project = (await self.post("b", "assign-project", id=task, name="果园"))["project"]
+        await self.post("b", "assign-project", id=other, project_id=project["id"])
+        with qa.database(self.recipient) as db:
+            self.assertEqual([m["id"] for m in qa.eligible(db, task, self.day)], ["legacy", "shared"])
+            self.assertEqual([m["id"] for m in qa.eligible(db, other, self.day)], ["shared"])
+        self.assertEqual(qa.thread(self.recipient, task, owner_view=True)[0]["memory"]["scope"], "invitation")
 
     async def test_unavailable_model_is_visible_and_original_invitation_can_retry(self):
         key = str(uuid4())

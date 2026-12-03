@@ -97,6 +97,9 @@ dialog input:not([type=checkbox]):not([type=radio]), dialog select { width:100%;
 #bp-dialog p { margin-top:10px; overflow-wrap:anywhere; }
 #bp-current:empty { display:none; }
 #bp-file { display:block; }
+#edit-project { margin-top:5px; max-width:100%; overflow:hidden; text-overflow:ellipsis; }
+#memory-project, #project-dialog p { margin-top:8px; }
+#project-notice { color:#a5452d; font-size:13px; }
 @media(max-width:520px) { .top-inner { flex-wrap:wrap; gap:4px; } .identity { flex-wrap:wrap; } }
 #role-dialog { width:min(360px,92vw); }
 #role-options { border:0; padding:0; margin:0; }
