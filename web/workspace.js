@@ -126,8 +126,12 @@ el("extract-criteria").onclick = async () => {
     if (version === searchVersion) el("search-notice").textContent = error.message;
   }
 };
-el("investor-form").onsubmit = async event => {
+el("investor-form").onsubmit = event => {
   event.preventDefault();
+  findInvestors(false);
+};
+el("show-directory").onclick = () => findInvestors(true);
+async function findInvestors(directory) {
   clearSearch();
   const version = searchVersion;
   const criteria = Object.fromEntries(searchFields.map(f => [f, el("search-" + f).value.trim()]));
@@ -135,13 +139,21 @@ el("investor-form").onsubmit = async event => {
   const introduction = project?.introduction || "";
   el("search-notice").textContent = "正在匹配…";
   try {
-    const {matches} = await post("find-investors", {criteria});
+    const {matches} = await post(directory ? "investor-directory" : "find-investors", {criteria});
     if (version !== searchVersion) return;
-    el("search-notice").textContent = matches.length ? "匹配的模拟投资人：" + matches.length + " 位" :
+    el("search-notice").textContent = matches.length ? (directory ? "投资人能力目录：" : "匹配的模拟投资人：") + matches.length + " 位" :
       "没有符合全部条件的投资人。可以调整或清空一项条件。";
     for (const person of matches) {
       const card = node("section", "", "investor-result");
-      card.append(node("h3", person.name), node("p", person.reasons.join("；")), node("p", person.preference));
+      card.append(node("h3", person.name));
+      if (person.reasons.length) card.append(node("p", "符合我的条件：" + person.reasons.join("；")));
+      card.append(node("p", "资料中的投资人原话：" + person.preference));
+      if (person.can_screen) {
+        const panel = node("div");
+        card.append(button("先问问", () => screeningPanel(panel, person, introduction), "solid"), panel);
+      } else if (person.reachable) {
+        card.append(node("small", person.card_unavailable ? "暂时无法读取能力卡" : "对方尚未开放融资初筛"));
+      }
       if (person.reachable) card.append(button("给" + person.name + "写邀约", () => {
         el("investor-dialog").close();
         const key = ["new", person.id, project?.project_id, project?.revision].join("/");
@@ -155,7 +167,67 @@ el("investor-form").onsubmit = async event => {
   } catch (error) {
     if (version === searchVersion) el("search-notice").textContent = error.message;
   }
-};
+}
+
+function screeningPanel(panel, person, introduction) {
+  if (panel.childElementCount) return;
+  const id = crypto.randomUUID();
+  const summary = node("textarea");
+  summary.maxLength = 2000;
+  summary.rows = 4;
+  summary.value = introduction;
+  const label = node("label", "发给" + person.name + "的项目摘要和诉求");
+  label.append(summary);
+  const history = node("div");
+  const status = node("p");
+  status.setAttribute("role", "status");
+  const answer = node("textarea");
+  answer.maxLength = 2000;
+  const supplement = node("label", "你的补充答复");
+  supplement.append(answer);
+  supplement.hidden = true;
+  let question = "";
+  const send = button("确认分享并初筛", async () => {
+    const payload = {id, investor_id: person.id, summary: summary.value.trim()};
+    if (!payload.summary) return summary.focus();
+    if (question) {
+      if (!answer.value.trim()) return answer.focus();
+      Object.assign(payload, {question, answer: answer.value.trim()});
+    }
+    send.disabled = true;
+    summary.readOnly = answer.readOnly = true;
+    status.textContent = "正在询问" + person.name + "的 Agent…";
+    try {
+      const result = await post("screen", payload);
+      if (result.quote) history.append(node("p", "对方追问：" + result.question),
+                                       node("p", "我的 Agent 引用摘要：" + result.quote));
+      if (result.status === "ask") {
+        question = result.text;
+        history.append(node("p", person.name + "的 Agent：" + question));
+        status.textContent = "已分享的摘要没有明确答案，你可以补充后发送。";
+        supplement.hidden = false;
+        answer.readOnly = false;
+        send.textContent = "确认发送补充答复";
+        answer.focus();
+      } else {
+        const labels = {fit:"符合当前委托", mismatch:"当前不合适", unknown:"还需本人确认", unavailable:"暂未完成初筛"};
+        status.textContent = person.name + "的 Agent：" + labels[result.status] + " · " + result.text;
+        send.hidden = result.status !== "unavailable";
+        if (!send.hidden) send.textContent = "重试初筛";
+      }
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      send.disabled = false;
+      if (!send.hidden) {
+        summary.readOnly = Boolean(question);
+        answer.readOnly = false;
+      }
+    }
+  }, "action");
+  panel.append(label, history, supplement, status, send);
+  summary.focus();
+}
 
 function showProject(id) {
   editingProject = snapshot.projects.find(project => project.project_id === id);
@@ -300,10 +372,11 @@ el("role-form").onsubmit = async event => {
     el("role-options").disabled = el("save-role").disabled = el("cancel-role").disabled = false;
   }
 };
-let previousPreference;
+let previousPreference, previousScreening;
 function reviewPreference(review) {
   const input = el("preference-text");
   input.readOnly = review;
+  el("allow-screening").disabled = review;
   el("preference-label").textContent = review ? "请确认要记住以下投资偏好" : "你想看什么样的项目？";
   el("revise-preference").hidden = !review;
   el("submit-preference").textContent = review ? "确认并记住" : "核对偏好";
@@ -312,6 +385,8 @@ function reviewPreference(review) {
 }
 el("edit-preference").onclick = () => {
   previousPreference = snapshot.investor_preference;
+  previousScreening = Boolean(snapshot.screening_enabled);
+  el("allow-screening").checked = previousScreening;
   el("preference-text").value = previousPreference || "";
   el("preference-dialog").showModal();
   reviewPreference(false);
@@ -339,9 +414,11 @@ el("preference-form").onsubmit = async event => {
   if (el("submit-preference").disabled) return;
   for (const btn of buttons) btn.disabled = true;
   try {
-    const result = await post("confirm-investor-preference", {preference, previous:previousPreference});
+    const result = await post("confirm-investor-preference", {preference, previous:previousPreference,
+      screening_enabled: el("allow-screening").checked, previous_enabled: previousScreening});
     ++sequence;
     snapshot.investor_preference = result.investor_preference;
+    snapshot.screening_enabled = result.screening_enabled;
     el("preference-dialog").close();
     render();
     notice("已记住投资偏好。");

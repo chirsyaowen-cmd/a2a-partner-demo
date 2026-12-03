@@ -25,7 +25,7 @@
 <label>融资阶段<input id="search-stages" list="options-stages" maxlength="200" placeholder="例如：种子轮"></label><datalist id="options-stages"></datalist>
 <label>项目行业<input id="search-sectors" list="options-sectors" maxlength="200" placeholder="例如：工业 AI"></label><datalist id="options-sectors"></datalist>
 <label>希望获得的帮助<input id="search-support" list="options-support" maxlength="200" placeholder="例如：引荐工厂试点客户"></label><datalist id="options-support"></datalist>
-<div class="controls"><button type="button" class="quiet" id="close-investors">关闭</button><button class="solid">查找匹配人选</button></div>
+<div class="controls"><button type="button" class="quiet" id="close-investors">关闭</button><button type="button" class="action" id="show-directory">查看能力目录</button><button class="solid">查找匹配人选</button></div>
 </form>
 <p id="search-notice" role="status"></p><div id="investor-results"></div>
 </dialog>
@@ -65,6 +65,7 @@
 <h2 id="preference-title">投资偏好</h2>
 <label for="preference-text" id="preference-label">你想看什么样的项目？</label>
 <textarea id="preference-text" maxlength="2000" rows="4" required placeholder="例如：看种子轮工业 AI，至少有一家付费试点，有制造业客户优先"></textarea>
+<label><input type="checkbox" id="allow-screening">允许我的 Agent 按这段偏好对外答复融资初筛</label>
 <p id="preference-notice" role="status"></p>
 <div class="controls">
 <button type="button" class="action" id="cancel-preference">取消</button>
