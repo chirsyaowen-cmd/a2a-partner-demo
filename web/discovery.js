@@ -19,7 +19,7 @@
     return element;
   }
   function message(text, error = false) {
-    const target = get(memoriesDialog.open ? "memories-notice" : "discovery-notice");
+    const target = get(memoriesDialog.open ? "memories-notice" : dialog.open ? "discovery-notice" : "notice");
     target.textContent = text || "";
     target.classList.toggle("error", error);
   }
@@ -33,7 +33,6 @@
     const item = currentScope() || {};
     get("discovery-support-label").textContent = scope === "investor" ? "可以提供的帮助" : "希望获得的帮助";
     get("discovery-summary").value = item.summary || "";
-    get("discovery-criteria").value = item.criteria || "";
     get("directory-project-info").hidden = !scope.startsWith("project:");
     get("directory-project-title").value = item.project_info?.title || "";
     const progress = item.project_info?.progress || [];
@@ -102,7 +101,10 @@
     const container = get("discovery-matches");
     const expanded = new Set([...container.querySelectorAll("details[open]")].map(item => item.dataset.match));
     container.replaceChildren();
-    const matches = (data.matches || []).filter(item => item.scope === scope);
+    const room = active();
+    if (room?.side !== "agent") return;
+    const matches = (data.matches || []).filter(item => item.scope === room.scope);
+    matches.sort((a, b) => a.peer_name.localeCompare(b.peer_name, "zh-CN"));
     if (!matches.length) container.append(line("p", "还没有发现人选。开启后，有新进展会显示在这里。", "discovery-hint"));
     const labels = {fit:"可能合适", mismatch:"暂不合适", unknown:"还需了解", ask:"正在了解", needs_owner:"需要你回答", waiting_owner:"等待回答", unavailable:"暂时无法联系", pending:"正在了解", queued:"正在处理", waiting_verification:"等待核验", budget:"等待额度", budget_exhausted:"等待额度", deferred:"等待额度", ignored:"已忽略"};
     for (const match of matches) {
@@ -194,22 +196,24 @@
     get("discovery-empty").hidden = Boolean(scope);
     get("discovery-form").hidden = !scope;
     get("edit-intake").hidden = !scope;
+    get("discovery-agent").hidden = !scope;
     if (!dirty) showSettings();
-    renderQuestions(); renderMatches();
+    renderQuestions();
     renderMemories(get("discovery-memories"), (data.memories || []).filter(item => item.scope === scope || item.scope === "general"));
     const usage = data.usage || {};
     get("discovery-status").textContent = data.error ? "连接暂不可用：" + data.error : data.configured === false ? "尚未连接发现目录。" : "连接正常" + (data.last_sync ? " · 最近同步：" + data.last_sync : "，等待首次同步。");
     get("discovery-usage").textContent = "今日实际用量：输入 " + (usage.input_tokens || 0) + "、输出 " + (usage.output_tokens || 0) + " token；自动任务额度：" + (usage.automatic_used_tokens || 0) + (usage.budget != null ? " / " + usage.budget : "") + " token" + (usage.reserved_tokens ? "（待确认 " + usage.reserved_tokens + " token）" : "");
   }
   async function refresh(force = false) {
-    if (!dialog.open || loading || (!force && (editing || dialog.contains(document.activeElement) && ["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)))) return;
+    if ((!dialog.open && !get("agent-progress").open) || loading || (!force && (editing || dialog.contains(document.activeElement) && ["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)))) return;
     loading = true;
     try {
       const response = await fetch("/workspace/discovery", {cache:"no-store"});
       const result = await response.json();
       if (!response.ok) throw Error(result.error || "无法读取发现状态。");
       data = result;
-      render();
+      if (dialog.open) render();
+      if (get("agent-progress").open) renderMatches();
     } catch (error) { message(error.message, true); }
     finally { loading = false; }
   }
@@ -232,6 +236,12 @@
   get("open-memories").onclick = () => { memoriesDialog.showModal(); message(""); refreshMemories(); };
   get("close-memories").onclick = () => memoriesDialog.close();
   memoriesDialog.onclose = () => { editing = false; };
+  get("agent-progress").ontoggle = () => {
+    if (get("agent-progress").open) {
+      get("discovery-matches").replaceChildren();
+      refresh(true);
+    }
+  };
   window.refreshDiscovery = refresh;
   window.refreshIntakeMemories = refreshMemories;
   get("edit-intake").onclick = () => {
@@ -249,7 +259,7 @@
   get("open-discovery").onclick = async () => {
     message(""); dialog.showModal(); await refresh(true);
   };
-  get("discovery-shortlist").onclick = () => { dialog.close(); window.openShortlist(scope); };
+  get("discovery-agent").onclick = () => { dialog.close(); openAgentChat(scope); };
   get("close-discovery").onclick = () => dialog.close();
   dialog.onclose = () => { dirty = false; editing = false; };
   get("discovery-scope").onchange = () => {
@@ -260,7 +270,7 @@
   get("discovery-form").onsubmit = async event => {
     event.preventDefault();
     const payload = {scope, enabled:get("discovery-enabled").checked, published:get("discovery-published").checked,
-      summary:get("discovery-summary").value.trim(), criteria:get("discovery-criteria").value.trim(),
+      summary:get("discovery-summary").value.trim(),
       fields:Object.fromEntries(fields.map(field => [field, get("discovery-" + field).value.split(/[,，、\n]/).map(x => x.trim()).filter(Boolean)]))};
     if (scope.startsWith("project:")) payload.project_info = {
       title:get("directory-project-title").value.trim(),

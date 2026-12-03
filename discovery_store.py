@@ -64,6 +64,9 @@ def initialize(data):
                 match_id TEXT NOT NULL, input_digest TEXT NOT NULL, result TEXT NOT NULL,
                 PRIMARY KEY(match_id,input_digest)
             );
+            CREATE TABLE IF NOT EXISTS owner_chat_rules (
+                scope TEXT PRIMARY KEY, rules TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS discovery_owner_messages (
                 id INTEGER PRIMARY KEY, scope TEXT NOT NULL, text TEXT NOT NULL,
                 current INTEGER NOT NULL DEFAULT 1,
@@ -88,6 +91,12 @@ def initialize(data):
             CREATE INDEX IF NOT EXISTS discovery_inbox
                 ON discovery_questions(direction,status,scope);
         """)
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(discovery_owner_messages)")}
+        if "speaker" not in columns:
+            db.execute("ALTER TABLE discovery_owner_messages ADD COLUMN speaker TEXT NOT NULL DEFAULT 'agent'")
+        if "request_id" not in columns:
+            db.execute("ALTER TABLE discovery_owner_messages ADD COLUMN request_id TEXT")
+        db.execute("CREATE UNIQUE INDEX IF NOT EXISTS owner_chat_request ON discovery_owner_messages(scope,request_id)")
         columns = {row[1] for row in db.execute("PRAGMA table_info(discovery_questions)")}
         for column, declaration in (("assessment", "TEXT"), ("followup", "TEXT"), ("followup_count", "INTEGER NOT NULL DEFAULT 0"), ("answer_history", "TEXT NOT NULL DEFAULT '[]'")):
             if column not in columns:
@@ -98,10 +107,11 @@ def initialize(data):
 
 
 def settings(db, scope=None):
-    sql = """SELECT s.*,m.answers,m.shared,p.info FROM discovery_settings s
-             LEFT JOIN discovery_mandates m USING(scope) LEFT JOIN directory_project_info p USING(scope)"""
+    sql = """SELECT s.*,m.answers,m.shared,p.info,r.rules FROM discovery_settings s
+             LEFT JOIN discovery_mandates m USING(scope) LEFT JOIN directory_project_info p USING(scope)
+             LEFT JOIN owner_chat_rules r USING(scope)"""
     rows = db.execute(sql + " ORDER BY s.rowid") if scope is None else db.execute(sql + " WHERE scope=?", (scope,))
-    return [dict(row, fields=json.loads(row["fields"]), enabled=bool(row["enabled"]),
+    return [dict(row, rules=json.loads(row["rules"]) if row["rules"] else None, fields=json.loads(row["fields"]), enabled=bool(row["enabled"]),
                  published=bool(row["published"]), answers=json.loads(row["answers"] or "{}"),
                  shared=json.loads(row["shared"] or "[]"), project_info=json.loads(row["info"] or "{}")) for row in rows]
 
@@ -134,14 +144,14 @@ def recommend(db, scope, text):
 def owner_threads(db, role):
     rooms = {}
     for row in db.execute("""
-        SELECT m.scope,m.text,m.at,p.filename FROM discovery_owner_messages m
+        SELECT m.scope,m.text,m.at,m.speaker,p.filename FROM discovery_owner_messages m
         LEFT JOIN projects p ON m.scope='project:' || p.project_id
         WHERE (?='investor' AND m.scope='investor') OR (?='founder' AND p.project_id IS NOT NULL)
         ORDER BY m.id
     """, (role, role)):
         scope = row["scope"]
         room = rooms.setdefault(scope, dict(scope=scope, project=row["filename"], messages=[]))
-        room["messages"].append(dict(text=row["text"], at=row["at"]))
+        room["messages"].append(dict(text=row["text"], at=row["at"], speaker=row["speaker"]))
     return sorted(rooms.values(), key=lambda room: room["messages"][-1]["at"], reverse=True)
 
 

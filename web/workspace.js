@@ -22,11 +22,15 @@ function notice(text, error = false) {
 function allRooms() {
   const invitations = ["sent","inbox"].flatMap(side => snapshot[side].map(row =>
     ({...row, side, key: side + "/" + row.id})));
-  const recommendations = (snapshot.recommendations || []).map(room => ({
-    side:"agent", key:"agent/" + room.scope, person:"我的 Agent",
-    title:room.project ? room.project + " · 人选推荐" : "人选推荐",
-    body:room.messages.at(-1).text, messages:room.messages
-  }));
+  const scopes = snapshot.participant_role === "investor" ? [{scope:"investor"}] :
+    snapshot.projects.map(p => ({scope:"project:" + p.project_id, project:p.display_name || p.name || p.filename}));
+  const history = new Map((snapshot.recommendations || []).map(room => [room.scope, room.messages]));
+  const recommendations = scopes.map(({scope, project}) => {
+    const messages = history.get(scope) || [];
+    return {side:"agent", key:"agent/" + scope, scope, person:"我的 Agent",
+      title:project ? project + " · 推荐私聊" : "推荐私聊",
+      body:messages.at(-1)?.text || "告诉我你想找什么样的人。", messages};
+  });
   return [...recommendations, ...invitations];
 }
 function active() { return allRooms().find(row => row.key === selected); }
@@ -36,7 +40,7 @@ function draft() {
   return drafts.get(selected);
 }
 function selectRoom(key) {
-  window.closeShortlist?.();
+  el("agent-progress").open = false;
   selected = key;
   localStorage.setItem("invitation-room", key);
   el("sidebar").classList.remove("open");
@@ -68,8 +72,18 @@ async function load() {
   updateRoleButton();
   render();
   window.refreshDiscovery?.();
-  window.syncShortlistView?.();
+
 }
+function openAgentChat(scope) {
+  const rooms = allRooms().filter(room => room.side === "agent");
+  const room = rooms.find(r => r.scope === scope) || rooms.find(r => r.key === selected) || rooms[0];
+  if (!room) { el("edit-bp").click(); return; }
+  filter = "all";
+  selectRoom(room.key);
+  el("body").focus();
+}
+el("open-agent").onclick = () => openAgentChat();
+
 function updateRoleButton() {
   const labels = {investor: "投资人", founder: "创业者"};
   const label = labels[snapshot.participant_role];
@@ -80,8 +94,7 @@ function updateRoleButton() {
   const founder = snapshot.participant_role === "founder";
   el("find-investors").hidden = !founder;
   el("open-discovery").hidden = !snapshot.participant_role;
-  el("open-shortlist").hidden = !snapshot.participant_role;
-  el("open-shortlist").textContent = founder ? "投资人名单" : "项目名单";
+  el("open-agent").hidden = !snapshot.participant_role;
   if (!founder && el("investor-dialog").open) el("investor-dialog").close();
   el("edit-bp").hidden = !founder;
   el("edit-bp").textContent = snapshot.bp ? "我的 BP" : "上传 BP";
@@ -244,7 +257,7 @@ function screeningPanel(panel, person, introduction) {
 function showProject(id) {
   editingProject = snapshot.projects.find(project => project.project_id === id);
   const project = editingProject;
-  el("project-shortlist").hidden = !project;
+  el("project-agent").hidden = !project;
   el("bp-project").value = project?.project_id || "new";
   el("bp-form").reset();
   el("bp-notice").textContent = "";
@@ -289,9 +302,9 @@ el("edit-bp").onclick = () => {
   el("bp-dialog").showModal();
 };
 el("bp-project").onchange = () => showProject(el("bp-project").value);
-el("project-shortlist").onclick = () => {
+el("project-agent").onclick = () => {
   el("bp-dialog").close();
-  window.openShortlist("project:" + editingProject.project_id);
+  openAgentChat("project:" + editingProject.project_id);
 };
 el("close-bp").onclick = () => el("bp-dialog").close();
 el("bp-dialog").oncancel = event => {
@@ -337,7 +350,7 @@ el("answer-intro").onclick = () => changeIntro("answer", {
 });
 el("confirm-intro").onclick = async () => {
   const id = await changeIntro("confirm", {introduction: el("intro-text").value});
-  if (id) el("project-shortlist").click();
+  if (id) el("project-agent").click();
 };
 
 el("bp-form").onsubmit = async event => {
@@ -350,7 +363,7 @@ el("bp-form").onsubmit = async event => {
   }
   const query = new URLSearchParams({name: file.name, project: editingProject?.project_id || "new"});
   if (editingProject) query.set("revision", editingProject.revision);
-  const id = await saveProject(async () => {
+  await saveProject(async () => {
     const response = await fetch("/workspace/bp?" + query, {
       method: "POST", headers: {"Content-Type":"application/pdf", "X-Workspace-Action":"1"}, body: file
     });
@@ -360,7 +373,6 @@ el("bp-form").onsubmit = async event => {
     }
     return {id: response.headers.get("X-Project-Id"), message: "已根据 BP 生成介绍草稿。"};
   }, "正在读取 PDF 并生成介绍…");
-  if (id) el("project-shortlist").click();
 };
 el("edit-role").onclick = () => {
   const form = el("role-form");
@@ -431,7 +443,7 @@ el("role-form").onsubmit = async event => {
     render();
     el("role-dialog").close();
     await load().catch(e => notice(e.message, true));
-    window.openShortlist();
+    openAgentChat();
   } catch {
     el("role-notice").textContent = "未能确认保存结果，请重试。";
   } finally {
@@ -488,7 +500,7 @@ el("preference-form").onsubmit = async event => {
     el("preference-dialog").close();
     render();
     notice("已记住投资偏好。");
-    window.openShortlist("investor");
+    openAgentChat("investor");
   } catch (error) {
     el("preference-notice").textContent = error.message;
     await load().catch(e => notice(e.message, true));
@@ -564,7 +576,12 @@ function drawFeed(room, sender, owner) {
   feed.dataset.room = selected;
   feed.replaceChildren();
   if (room?.side === "agent") {
-    for (const message of events) bubble(feed,room.person,"agent",message.text,false,message.at);
+    if (!events.length) bubble(feed,room.person,"agent","你想找什么样的" +
+      (room.scope === "investor" ? "项目" : "投资人") + "？告诉我必须满足什么、最看重什么。",false);
+    for (const message of events) {
+      const mine = message.speaker === "owner";
+      bubble(feed,mine ? snapshot.name : room.person,mine ? "human" : "agent",message.text,mine,message.at);
+    }
   } else if (room) {
     bubble(feed,sender,"human",room.body,room.side === "sent");
     for (const e of events) {
@@ -589,7 +606,7 @@ function drawFeed(room, sender, owner) {
     const empty = node("div","","empty");
     if (owner) empty.append(avatar(owner,"person"), node("h3","向"+owner+"发起邀约"));
     else empty.append(node("p", snapshot.participant_role ?
-      "打开「持续发现」查看人选，选择后可以写邀约。" : "请先选择身份。"));
+      "打开「我的 Agent」查看推荐，选定人选后可以写邀约。" : "请先选择身份。"));
     feed.append(empty);
   }
   if (pending) {
@@ -599,7 +616,7 @@ function drawFeed(room, sender, owner) {
   if (stick || pending) feed.scrollTop = feed.scrollHeight;
 }
 function route(row) {
-  if (row?.side === "agent") return null;
+  if (row?.side === "agent") return {op:"owner-chat",label:"告诉我的 Agent 要保留或修改哪些条件"};
   if (!row) {
     if (draft().investor && snapshot.participant_role !== "founder") return null;
     return draft().discovery_match_id || draft().investor || snapshot.peer ? {op:"send", label:"新邀约"} : null;
@@ -634,8 +651,8 @@ function render() {
   el("edit-project").textContent = project ? "所属项目 · "+project.name : "选择所属项目";
   el("edit-project").disabled = busy;
   drawFeed(row, sender, owner);
-  el("form").parentElement.hidden = privateRoom;
-  if (privateRoom) return;
+  el("agent-progress").hidden = !privateRoom;
+  if (!privateRoom) el("agent-progress").open = false;
   const tools = el("tools");
   tools.replaceChildren();
   const add = (label, op, payload, style) => tools.append(button(label,
@@ -750,6 +767,7 @@ el("form").onsubmit = event => {
   const row=active(), target=route(row);
   if (!text || !target || busy) return;
   const payload={id:row?.id || draft().id, body:text};
+  if (target.op === "owner-chat") payload.scope = row.scope;
   if (target.op === "send" && draft().investor) payload.investor_id = draft().investor.id;
   if (target.op === "send" && draft().discovery_match_id) payload.discovery_match_id = draft().discovery_match_id;
   if (target.op === "answer") Object.assign(payload,{qid:target.qid,answer:text});
