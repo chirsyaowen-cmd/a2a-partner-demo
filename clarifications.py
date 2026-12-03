@@ -233,8 +233,6 @@ def eligible(db, task, day, *, scope=None):
     if not disclosures.is_founder(db):
         return sources
     project_id = scope.removeprefix("project:") if scope.startswith("project:") else None
-    names = disclosures.private_names(db, project_id)
-    sources = [item for item in sources if disclosures.safe_source(item["question"], item["fact"], names)]
     settings = disclosures.pilot_settings(db, project_id)
     if fact := disclosures.public_text(settings):
         sources.append(dict(id="pilots:"+settings["version"], topic="试点数量和行业", fact=fact, expires_on=None))
@@ -266,8 +264,7 @@ def founder_screening_answer(data, invite, scope, body, question):
         if not disclosures.is_founder(db):
             return []
         candidates = eligible(db, invite, today(), scope=scope)
-        if disclosures.safe_source("", body, disclosures.private_names(db, project)):
-            candidates.append(dict(id="invitation", fact=body, expires_on=None))
+        candidates.append(dict(id="invitation", fact=body, expires_on=None))
         return candidates
 
     with database(data) as db:
@@ -310,7 +307,8 @@ def record_question(data, task, question_id, question):
             return
         if not chat_history.begin_input(db,task,"question:"+question_id,question):
             raise ValueError("只可在待决定的邀约下发起新问题。")
-        initial_policy, _ = disclosures.invite_policy(db, task, question)
+        founder = disclosures.is_founder(db)
+        initial_policy, initial_reply = disclosures.invite_policy(db, task, question)
         candidates = [] if initial_policy else eligible(db, task, today())
         classify = not initial_policy and (bool(candidates) or disclosures.is_founder(db))
     selected = choose_memory(question, candidates) if classify else None
@@ -324,6 +322,12 @@ def record_question(data, task, question_id, question):
                 selected = None
         except (ValueError, model_usage.BudgetExceeded):
             selected = None
+    proposed = None
+    if initial_policy == "quote":
+        proposed = initial_reply
+    elif source and selected == source["id"]:
+        proposed = quote(source)
+    cleared = disclosures.cleared_reply(data, question, proposed)
     with database(data) as db:
         db.execute("BEGIN IMMEDIATE")
         # 模型返回前可能跨过午夜，或本人刚刚改写记忆。再次核对有效记录的唯一版本 ID。
@@ -337,6 +341,8 @@ def record_question(data, task, question_id, question):
         state = db.execute("SELECT json_extract(status,'$.state') FROM tasks WHERE id=?", (task,)).fetchone()
         if not state or state[0] != "TASK_STATE_INPUT_REQUIRED":
             raise ValueError("只可在待决定的邀约下发起新问题。")
+        if disclosures.is_founder(db) != founder:
+            raise ValueError("工作台身份已变化，请重新处理本次回复。")
         policy, reply = disclosures.invite_policy(db, task, question, needs_consent=selected == disclosures.CONSENT_ACTION)
         author = "agent" if fact else "handoff"
         if policy == "approval":
@@ -346,6 +352,9 @@ def record_question(data, task, question_id, question):
             fact, author = reply, "agent"
         elif policy == "handoff":
             fact, author = None, "handoff"
+        if fact and founder and fact != cleared:
+            disclosures.request(db, "question", task, question_id, question, proposed_reply=fact)
+            fact, author = None, "approval"
         db.execute("INSERT INTO questions(task,id,question,answer,author) VALUES(?,?,?,?,?)",
                    (task,question_id,question,fact,author))
         if author == "approval":

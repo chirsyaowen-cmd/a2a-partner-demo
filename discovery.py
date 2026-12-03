@@ -799,10 +799,7 @@ class Discovery:
         if fact_scope.startswith("project:"):
             project_id = fact_scope.removeprefix("project:")
             with state.database(self.data) as db:
-                names = disclosures.private_names(db, project_id)
                 settings = disclosures.pilot_settings(db, project_id)
-            unique = {key: item for key, item in unique.items()
-                      if disclosures.safe_source(item.get("question", ""), item["text"], names)}
             if text := disclosures.public_text(settings):
                 unique["pilots"] = dict(id="pilots", text=text, revision=settings["version"])
         return unique
@@ -867,7 +864,33 @@ class Discovery:
                 ) or any(payload.get(key) not in (None, row[key]) for key in ("question", "topic")):
                     raise ValueError("同一请求编号不能替换范围或问题。")
                 disclosures.check_receipt(db,"discovery",request_id,payload.get("receipt"),bind=kind=="question")
-            return await self._resolve_question(row, live)
+            reply = await self._resolve_question(row, live)
+            if not scope.startswith("project:") or "answer" not in reply:
+                return reply
+            # The disclosure path already returns the exact reply approved for this peer and request.
+            if row["source_kind"] == "disclosure":
+                return reply
+            cleared = await asyncio.to_thread(disclosures.cleared_reply, self.data, row["question"],
+                                              reply["answer"], daily_budget=self.budget)
+            live = self._setting(scope, published=True)
+            if not live:
+                return self._reply(request_id, "unavailable")
+            current = self._evidence(live, fact_scope)
+            with state.database(self.data) as db:
+                db.execute("BEGIN IMMEDIATE")
+                if not disclosures.is_founder(db):
+                    return self._reply(request_id, "unavailable")
+                if row["source_kind"] == "owner_reply":
+                    saved = db.execute("""SELECT answer,answer_history FROM discovery_questions
+                        WHERE direction='in' AND id=? AND source_kind='owner_reply'""", (request_id,)).fetchone()
+                    if saved:
+                        turns = json.loads(saved["answer_history"]) or [saved["answer"]]
+                        current["reply:"+request_id] = {"id":"reply:"+request_id, "revision":state.digest(turns)}
+                if not any(state.digest([s["id"], s["revision"]]) == reply["source_revision"] for s in current.values()):
+                    return self._reply(request_id, "unavailable", reason="withdrawn")
+                if cleared != reply["answer"]:
+                    return self._customer_consent(db, row, proposed_reply=reply["answer"])
+            return reply
 
     @staticmethod
     def _reply(request_id, status, source=None, name=None, *, reason=None):
@@ -879,9 +902,10 @@ class Discovery:
                          author=name)
         return reply
 
-    def _customer_consent(self, db, row):
+    def _customer_consent(self, db, row, *, proposed_reply=None):
         request_id = row["id"]
-        card = disclosures.request(db, "discovery", row["peer_id"], request_id, row["question"])
+        card = disclosures.request(db, "discovery", row["peer_id"], request_id, row["question"],
+                                   proposed_reply=proposed_reply)
         if card["decision"] == "approve":
             source = dict(id=card["id"], revision=1, text=card["reply"])
             return self._reply(request_id, "answered", source, "owner")
@@ -927,12 +951,6 @@ class Discovery:
                 return self._reply(request_id,"unavailable")
             status = response_quality.answer_status(result,row["followup_count"])
             source = dict(id="reply:"+request_id,revision=state.digest(turns),text=result["answer_quote"])
-            if status == "answered" and fact_scope.startswith("project:"):
-                with state.database(self.data) as db:
-                    db.execute("BEGIN IMMEDIATE")
-                    names = disclosures.private_names(db, fact_scope.removeprefix("project:"))
-                    if not disclosures.safe_source(row["question"],source["text"],names):
-                        return self._customer_consent(db,row)
             return self._reply(request_id,status,source if status=="answered" else None,"owner")
         if row["source_kind"] == "owner":
             current = candidates.get(row["source_id"])

@@ -6,7 +6,7 @@ from contextlib import closing
 
 import knowledge
 import clarifications as qa
-from business_plan import is_founder
+from business_plan import is_founder, page_texts
 
 
 class ProjectChanged(ValueError):
@@ -29,10 +29,7 @@ question 是创业者自己的助手向创业者提的一个问题。结合行�
 用“你”称呼创业者，用“投资人”或“对方”指代候选投资人，明确两项能力的主体。
 例如工业 AI 项目在工厂试点，可问更看重工业 AI 投资经验，还是引荐工厂客户。
 材料已明确投资人偏好时 question 留空。没有依据的事实不要补写。"""
-    pages = {}
-    for number, passage in passages:
-        pages.setdefault(number, []).append(passage)
-    pages = {number: " ".join(parts) for number, parts in pages.items()}
+    pages = page_texts(passages)
     result = qa.model_json(instructions, {"BP": pages},
                            max_tokens=1500, timeout=30)
     error = "未能生成有材料出处的介绍，请检查模型配置后重试。"

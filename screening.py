@@ -131,7 +131,7 @@ async def exchange(client, payload, context_id):
     raise ValueError("未取得有效的初筛答复。")
 
 
-async def screen_project(client, request, context_id):
+async def screen_project(client, request, context_id, data):
     """双方最多追问一次；创业者 Agent 只可复述已发送的摘要原文。"""
     result = await exchange(client, request, context_id)
     if result["status"] != "ask":
@@ -143,6 +143,9 @@ async def screen_project(client, request, context_id):
     quote = await asyncio.to_thread(quoted_answer, request["summary"], question)
     if not quote:
         return result
+    from disclosures import cleared_reply
+    if await asyncio.to_thread(cleared_reply, data, question, quote) != quote:
+        return dict(result, proposed_reply=quote)
     result = await exchange(client, dict(request, question=question, answer=quote), context_id)
     if result["status"] == "ask":
         result = {"status": "unknown", "text": "现有摘要仍不足以判断，请由本人确认。"}

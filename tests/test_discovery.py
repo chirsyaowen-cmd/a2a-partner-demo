@@ -162,9 +162,21 @@ class DiscoveryTest(unittest.IsolatedAsyncioTestCase):
             disclosures.decide(db,card["id"],dict(project_id=project_id,decision="approve",text=card["preview"]))
         with self.assertRaises(ValueError):
             await founder.receive(dict(question,kind="answer-status",receipt="a"*64))
-        self.assertEqual((await founder.receive(question))["answer"],"甲公司正在参与试点。")
+        self.assertEqual((await founder.receive(question))["answer"],"甲公司正在参与试点（创始人自述）。")
         self.assertEqual((await founder.receive(dict(question,request_id=str(uuid4()))))["status"],"waiting_owner")
         self.assertFalse(knowledge.facts(founder.data,scope,shared_only=True))
+
+        progress = dict(payload, request_id=str(uuid4()), question="最近进展怎么样？")
+        quote = "甲公司正在参与试点。"
+        with patch.object(founder, "_model", return_value={"id":"summary:1"}), \
+             patch("response_quality.inspect", return_value=accepted(progress["question"], quote)):
+            self.assertEqual((await founder.receive(progress))["status"], "waiting_owner")
+            self.assertNotIn("answer", await founder.receive(progress))
+        with discovery_store.database(founder.data) as db:
+            card, = [c for c in disclosures.owner_cards(db,[]) if c["question"] == progress["question"]]
+            self.assertEqual(card["proposed_reply"], quote)
+            disclosures.decide(db,card["id"],dict(project_id=project_id,decision="approve",text=quote))
+        self.assertEqual((await founder.receive(dict(progress,kind="answer-status")))["answer"], quote)
 
     async def test_reply_replay_memory_scope_and_retraction(self):
         founder = self.service("founder", "founder")

@@ -24,6 +24,8 @@ class ContinuousWorkspacesTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.Future()
 
         def model(data, purpose, instructions, payload, **kwargs):
+            if purpose == 'outgoing-customer-check':
+                return {'scope':'general'}
             if purpose == 'response-evidence-check':
                 return {'assessment_valid':True}
             if purpose == 'response-quality':
