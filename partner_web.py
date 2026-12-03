@@ -70,6 +70,25 @@ def origin(value):
     return value.rstrip("/")
 
 
+def meeting_agenda(room):
+    """两端从同一封邀约已送达的发言整理议程，只引用邀请和提问。"""
+    question_events = {f"question:{q['id']}" for q in room["questions"]
+                       if q["author"] in ("agent", "owner", "handoff", "needs_information")
+                       and q["answer"] != disclosures.DECLINED}
+    question_events.update(f"turn:{t['id']}:agent" for t in room["reception"] if t["kind"] == "ask")
+    question = ""
+    for message in reversed(room["messages"]):
+        if message["event"] in question_events and not disclosures.asks_identity(message["text"]):
+            question = message["text"]
+            break
+    return [
+        {"minutes": 5, "topic": "各自说说希望这次见面解决什么问题。", "quote": room["body"]},
+        {"minutes": 15, "topic": ("结合之前的讨论，说说这个问题怎样影响双方合作。" if question else
+                                "各举一个具体例子，讨论能给对方什么帮助、还需要哪些条件。"), "quote": question},
+        {"minutes": 5, "topic": "决定是否继续。如果继续，约定下一步由谁做、何时给答复。"},
+    ]
+
+
 def workspace(config, port):
     app = candidate_app(config.data, port, name=config.name, public_url=config.public_url, screening_enabled=True)
     store = app.state.task_store
@@ -206,6 +225,9 @@ def workspace(config, port):
                     "SELECT id,body,kind,text,reply_to FROM sent_turns WHERE invite=? ORDER BY rowid", (item["id"],))]
                 item["messages"] = [dict(r) for r in db.execute(
                     "SELECT seq,event,speaker,text,at FROM sent_chat WHERE invite=? ORDER BY seq", (item["id"],))]
+        for item in inbox + sent:
+            if item["state"] == "已接受":
+                item["agenda"] = meeting_agenda(item)
         saved = {}
         pref_path = config.data / "preferences.sqlite"
         if pref_path.is_file():

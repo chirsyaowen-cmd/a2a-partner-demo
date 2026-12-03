@@ -19,6 +19,11 @@ def initialize(data):
         db.execute("""CREATE TABLE IF NOT EXISTS invitation_screenings (
             task TEXT PRIMARY KEY, mandate TEXT NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL
         )""")
+        db.execute("""CREATE TABLE IF NOT EXISTS screening_failures (
+            id INTEGER PRIMARY KEY, occurred_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            channel TEXT NOT NULL, context_id TEXT NOT NULL, turn_id TEXT NOT NULL,
+            stage TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL
+        )""")
 
 
 def assessment(db, task):
@@ -47,14 +52,17 @@ def screen_turn(data, task, turn_id, body, history, mandate):
         db.execute("""INSERT INTO invitation_screenings VALUES(?,?,?,?)
             ON CONFLICT(task) DO UPDATE SET mandate=excluded.mandate,status=excluded.status,reason=excluded.reason""",
             (task, mandate, status, reason))
-        save_turn(db, task, turn_id, body, kind, public_text)
+        failure_id = None
+        if status == "unavailable":
+            failure_id = screening.record_failure(db, "invitation", task, turn_id, result)
+        save_turn(db, task, turn_id, body, kind, public_text, failure_id=failure_id)
 
 
-def save_turn(db, task, turn_id, body, kind, text):
+def save_turn(db, task, turn_id, body, kind, text, *, failure_id=None):
     db.execute("""INSERT INTO reception_turns(task,id,body,kind,text) VALUES(?,?,?,?,?)
         ON CONFLICT(task,id) DO UPDATE SET kind=excluded.kind,text=excluded.text
         WHERE reception_turns.kind='unavailable'""", (task,turn_id,body,kind,text.strip()))
-    chat_history.turn(db, task, turn_id, body, kind, text.strip())
+    chat_history.turn(db, task, turn_id, body, kind, text.strip(), failure_id=failure_id)
 
 
 def turns(data, task):

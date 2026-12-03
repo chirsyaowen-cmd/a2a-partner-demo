@@ -626,6 +626,29 @@ function drawApproval(feed, card) {
   feed.append(box);
 }
 
+function drawMeetingAgenda(feed, agenda) {
+  const card = node("section", "", "meeting-agenda");
+  card.append(node("h3", "首次会谈议程"));
+  const items = node("ol");
+  for (const item of agenda) {
+    const step = node("li");
+    step.append(node("strong", item.minutes + " 分钟"), document.createTextNode(item.topic));
+    if (item.quote) {
+      const quote = node("blockquote", item.quote);
+      if (item.quote.length > 120) {
+        const details = node("details");
+        details.append(node("summary", "查看会话原文"), quote);
+        step.append(details);
+      } else {
+        step.append(quote);
+      }
+    }
+    items.append(step);
+  }
+  card.append(items);
+  feed.append(card);
+}
+
 function drawFeed(room, sender, owner) {
   const feed = el("feed");
   const events = room?.cards ? [] : room ? (room.messages?.length ? [...room.messages] : legacyEvents(room)) : [];
@@ -640,7 +663,7 @@ function drawFeed(room, sender, owner) {
     }
   }
   const pending = sending?.room === selected ? sending : null;
-  const signature = JSON.stringify([selected,owner,snapshot.participant_role,events,room?.state,room?.body,room?.cards,room?.screening,pending]);
+  const signature = JSON.stringify([selected,owner,snapshot.participant_role,events,room?.state,room?.body,room?.cards,room?.screening,room?.agenda,pending]);
   if (signature === feedSignature) return;
   const switching = feed.dataset.room !== selected;
   const stick = switching || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 90;
@@ -676,6 +699,7 @@ function drawFeed(room, sender, owner) {
     }
     if (["已接受","已拒绝"].includes(room.state))
       feed.append(node("div",owner+"（真人）"+room.state+"邀约","system"));
+    if (room.agenda) drawMeetingAgenda(feed, room.agenda);
   } else if (!pending) {
     const empty = node("div","","empty");
     if (owner) empty.append(avatar(owner,"person"), node("h3","向"+owner+"发起邀约"));
@@ -788,7 +812,7 @@ function render() {
   const draftProject = target?.op === "send" && snapshot.projects.find(p =>
     p.project_id === draft().project_id || "project:"+p.project_id === draft().scope);
   el("target").textContent = draftProject ? "新邀约 · 代答可引用 " + draftProject.filename :
-    target?.label || (row?.task || row?.side === "inbox" ? "本次邀约已结束" : "等待投递");
+    target?.label || (row?.agenda ? "双方已同意见面" : row?.task || row?.side === "inbox" ? "本次邀约已结束" : "等待投递");
   el("body").disabled = busy || !target;
   el("submit").disabled = busy || !target;
   el("form").classList.toggle("closed",!target);
