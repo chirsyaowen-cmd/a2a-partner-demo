@@ -72,12 +72,16 @@ def thread(data, task, *, owner_view=False):
         return items
 
 
-def model_json(instructions, payload, *, max_tokens=450, timeout=7):
+def model_client(timeout):
     key = os.getenv("DEEPSEEK_API_KEY") or dotenv_values(ROOT / ".env").get("DEEPSEEK_API_KEY")
     if not key:
-        return {}
+        raise ValueError("请配置 DEEPSEEK_API_KEY。")
+    return OpenAI(base_url=ENDPOINT, api_key=key, timeout=timeout, max_retries=0)
+
+
+def model_json(instructions, payload, *, max_tokens=450, timeout=7):
     try:
-        with OpenAI(base_url=ENDPOINT, api_key=key, timeout=timeout, max_retries=0) as client:
+        with model_client(timeout) as client:
             response = client.chat.completions.create(
                 model=MODEL, messages=[{"role":"system", "content":instructions},
                                        {"role":"user", "content":json.dumps(payload, ensure_ascii=False)}],
