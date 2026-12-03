@@ -41,12 +41,20 @@ class ProjectIntroductionTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(quote, model.call_args.args[1]["BP"][2])
                 self.assertEqual(first["facts"], result["facts"])
                 self.assertEqual((first["status"], first["question"]), ("draft", question))
+                followup = "试点阶段，你更需要投资人协助评估产品，还是引荐下一家种植户？"
+                with patch.dict(result, preference="", followup=followup):
+                    self.assertEqual((await submit("answer", first, answer="懂行业就好")).status_code, 200)
+                pending, = await projects()
+                history = [{"question": question, "answer": "懂行业就好"}]
+                self.assertEqual(pending["fa_history"], history)
+                self.assertEqual((pending["question"], pending["answer"], pending["preference"]), (followup, "", ""))
                 result.update(preference="优先引荐种植户", introduction="我们帮种植户监测土壤湿度，希望优先对接种植户。")
                 # 模型可能把本人原话也列为引用，更新偏好时应沿用先前核实的 BP 原文。
                 with patch.dict(result, introduction=first["introduction"],
                                 facts=[{"page": "本人回答", "quote": "后者", "kind": "preference"}]):
-                    self.assertEqual((await submit("answer", first, answer="后者")).status_code, 200)
-                self.assertEqual(model.call_args.args[1]["原问题"], question)
+                    self.assertEqual((await submit("answer", pending, answer="后者")).status_code, 200)
+                self.assertEqual(model.call_args.args[1]["此前问答"], history)
+                self.assertEqual(model.call_args.args[1]["原问题"], followup)
                 self.assertEqual(model.call_args.args[1]["本人回答"], "后者")
                 self.assertEqual((await submit("confirm", first, introduction="旧版本")).status_code, 409)
                 answered, = await projects()

@@ -101,6 +101,9 @@ function showProject(id) {
     const label = fact.kind === "preference" ? "投资人偏好" : "项目事实";
     facts.append(node("li", label + " · BP 第" + fact.page + "页：" + fact.quote));
   }
+  for (const turn of project.fa_history) {
+    facts.append(node("li", "创始人回答「" + turn.question + "」：" + turn.answer));
+  }
   if (project.answer) {
     if (project.preference) facts.append(node("li", "投资人偏好 · " + project.preference));
     facts.append(node("li", "创始人回答「" + project.question + "」：" + project.answer));

@@ -26,6 +26,8 @@ def initialize(data):
             facts TEXT NOT NULL DEFAULT '[]', question TEXT NOT NULL DEFAULT '',
             answer TEXT NOT NULL DEFAULT '', preference TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'draft'
         )""")
+        if "fa_history" not in {column[1] for column in db.execute("PRAGMA table_info(projects)")}:
+            db.execute("ALTER TABLE projects ADD COLUMN fa_history TEXT NOT NULL DEFAULT '[]'")
         db.execute("CREATE UNIQUE INDEX IF NOT EXISTS active_bp ON projects(active) WHERE active=1")
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='business_plan'").fetchone():
             db.execute("""INSERT INTO projects(project_id,version,filename,pages,passages,active)
@@ -126,7 +128,7 @@ async def upload(request, profile):
                       VALUES(?,?,?,?,?,1) ON CONFLICT(project_id) DO UPDATE SET
                       version=excluded.version,filename=excluded.filename,pages=excluded.pages,
                       passages=excluded.passages,active=1,introduction='',facts='[]',status='draft',
-                      question=CASE WHEN answer='' THEN '' ELSE question END,revision=revision+1""",
+                      question=CASE WHEN answer='' AND fa_history='[]' THEN '' ELSE question END,revision=revision+1""",
                    (project_id, version, filename, pages, json.dumps(passages, ensure_ascii=False)))
         revision = db.execute("SELECT revision FROM projects WHERE project_id=?", (project_id,)).fetchone()[0]
     return project_id, revision, {"filename": filename, "pages": pages}
