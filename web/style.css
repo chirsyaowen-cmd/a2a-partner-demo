@@ -125,3 +125,9 @@ dialog .controls { justify-content:flex-end; margin-top:12px; }
   .content { max-width:82%; }
   .members { font-size:11px; }
 }
+#intro-panel { border-bottom:1px solid var(--edge); padding:14px 0; margin-bottom:14px; }
+#intro-panel h3 { font-size:16px; }
+#intro-sources { margin-top:8px; font-size:13px; overflow-wrap:anywhere; }
+#intro-sources li { margin:5px 0 5px 18px; }
+#intro-followup { margin-top:12px; }
+#answer-intro { margin-top:6px; }

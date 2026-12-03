@@ -18,10 +18,22 @@
 <form id="form"><label id="target" for="body">消息</label><textarea id="body" maxlength="2000" rows="2" placeholder="输入消息…" required></textarea><label id="opt-inline" hidden><input type="checkbox" id="save-inline"> 记住这条答复，允许以后转述</label><div class="form-foot"><span id="notice" role="status" aria-live="polite"></span><button id="submit" class="solid">发送 ↗</button></div></form></div>
 </section></main>
 <dialog id="bp-dialog" aria-labelledby="bp-title">
+<h2 id="bp-title">项目介绍与 BP</h2>
+<label>项目<select id="bp-project"></select></label>
+<section id="intro-panel" hidden>
+<h3 id="intro-state"></h3>
+<label id="intro-editor">介绍正文<textarea id="intro-text" rows="4" maxlength="2000"></textarea></label>
+<details id="intro-sources"><summary>查看介绍依据</summary><ul id="intro-facts"></ul></details>
+<button type="button" class="quiet" id="edit-intro-answer" hidden>修改偏好回答</button>
+<div id="intro-followup" hidden><label><span id="intro-question"></span>
+<textarea id="intro-answer" rows="2" maxlength="1000"></textarea></label>
+<button type="button" class="action" id="answer-intro">用回答更新草稿</button></div>
+<div class="controls"><button type="button" class="action" id="generate-intro">生成介绍草稿</button>
+<button type="button" class="solid" id="confirm-intro">确认介绍</button></div>
+</section>
 <form id="bp-form">
-<h2 id="bp-title">商业计划书（BP）</h2>
 <p id="bp-current"></p>
-<p>上传后，你的接待 Agent 会将 BP 文字发给 DeepSeek，并可在收到的邀约中引用原文和页码。</p>
+<p>上传后，Agent 会用 DeepSeek 整理项目介绍，并可在收到的邀约中引用当前 BP 的原文和页码。</p>
 <label>选择 PDF（最多 10 MB）<input type="file" id="bp-file" accept="application/pdf,.pdf" required></label>
 <p id="bp-notice" role="status"></p>
 <div class="controls"><button type="button" class="action" id="close-bp">关闭</button><button class="solid" id="save-bp">上传并允许引用</button></div>
