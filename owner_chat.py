@@ -59,6 +59,7 @@ def interpret_message(data, scope, rules, history, text):
         "返回 {action:'clarify',question:'一个简短的问题'}。明确修改时返回 "
         "{action:'edit',remove:[],require:[],prefer:[]}。remove 只能逐字列出被取消或替换的现有项；"
         "require 是新必备条件；prefer 是要调到最前的偏好，按先后排列。未提及的条件不要改。已存在的条件沿用原文，不新增同义重复项。"
+        "只说现在最看重某项时，原优先项仍然保留并顺延。只有对方明确要求取消或替换时才移除。"
         "如仅改一项复合条件中的部分内容，拆开并保留其余部分。不要把优先项变成必备条件。"
         "只在明确修改单笔金额时额外返回 amount，格式为 {currency:'CNY/USD/HKD/EUR',min:正整数元,"
         "max:正整数元,strict:是否硬性限制}，取消单笔限制用 null。币种或金额不清时询问；"

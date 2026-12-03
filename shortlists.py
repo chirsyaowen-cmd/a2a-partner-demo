@@ -138,21 +138,28 @@ def assess(rules, scope, peer):
 
     required = [condition(term) for term in rules["required"]]
     preferred = [condition(term) for term in rules["priorities"]]
-    if None in required or None in preferred:
-        return None
-    proof = {key: evidence(peer, key) for key in required + preferred}
-    conflict = declared_stage_conflict(peer, required, proof)
+    proof = {key: evidence(peer, key) for key in required + preferred if key is not None}
+    conflict = declared_stage_conflict(peer, [key for key in required if key], proof)
     if conflict:
         return {"status": "mismatch", "reason": conflict}
-    if any(not proof[key] for key in required):
-        return None
-    # When only the prose describes the offer, let the semantic assessment read it.
-    if any(not proof[key] and not peer["fields"].get(key.split(":", 1)[0])
-           and not peer.get("project_info", {}).get("progress") for key in preferred):
+    if any(not proof.get(key) for key in required):
         return None
     quotes = list(dict.fromkeys(proof[key] for key in required))
     reason = "公开资料确认了" + "、".join(quotes) + "。" if quotes else "符合当前的必备条件。"
-    return {"status": "fit", "reason": reason, "priority_quotes": [proof[key] or "" for key in preferred]}
+    priority_quotes = []
+    for key in preferred:
+        if key is None:
+            priority_quotes.append(None)
+            continue
+        field = key.split(":", 1)[0]
+        if field == "progress":
+            supplied = peer.get("project_info", {}).get("progress")
+        elif field == "cases":
+            supplied = peer.get("funding", {}).get("cases")
+        else:
+            supplied = peer["fields"].get(field)
+        priority_quotes.append(proof[key] or ("" if supplied else None))
+    return {"status": "fit", "reason": reason, "priority_quotes": priority_quotes}
 
 
 def load(db, scope):

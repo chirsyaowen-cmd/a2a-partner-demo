@@ -22,10 +22,13 @@ class ShortlistsTest(unittest.IsolatedAsyncioTestCase):
         self.directory = directory.create_app(self.root/"directory")
         real_client = httpx.AsyncClient
 
-        def directory_client(**kwargs):
-            return real_client(transport=httpx.ASGITransport(app=self.directory), **kwargs)
+        directory_app = self.directory
 
-        patcher = patch.object(discovery.httpx, "AsyncClient", side_effect=directory_client)
+        class DirectoryClient(real_client):
+            def __init__(self, **kwargs):
+                super().__init__(transport=httpx.ASGITransport(app=directory_app), **kwargs)
+
+        patcher = patch.object(discovery.httpx, "AsyncClient", DirectoryClient)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.clients, self.services = {}, {}
@@ -124,21 +127,48 @@ class ShortlistsTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.clients["first"].post("/workspace/owner-chat",
                              json=dict(scope=scope, id=str(uuid4()), body=text))).status_code, 403)
 
+    async def test_new_priority_wording_does_not_reopen_verified_requirements(self):
+        def model(data, purpose, instructions, payload, **kwargs):
+            if purpose == "私聊修改筛选条件":
+                return {"action": "edit", "prefer": ["能引荐下一轮融资"]}
+            if purpose == "discovery-priorities":
+                self.assertEqual(payload["待核对偏好"], ["能引荐下一轮融资"])
+                support = payload["对方公开字段"]["资源支持"]
+                return {"priority_quotes": [FUNDRAISE if FUNDRAISE in support else ""]}
+            self.assertEqual(purpose, "discovery-match")
+            self.assertNotIn("融资阶段", payload["对方明确条件"])
+            return {"status": "unknown", "reason": "投资阶段未确认。"}
+
+        scope = self.projects[0]
+        with patch("model_usage.ask", side_effect=model):
+            await self.post("founder", "owner-chat", scope=scope, id=str(uuid4()), body="我最看重能引荐下一轮融资。")
+            await self.services["founder"].tick()
+        snapshot = (await self.clients["founder"].get("/workspace")).json()
+        thread = next(room for room in snapshot["recommendations"] if room["scope"] == scope)
+        reply = thread["messages"][-1]["text"]
+        self.assertIn("1. second", reply)
+        self.assertIn(FUNDRAISE, reply)
+        self.assertIn("2. first", reply)
+        self.assertNotIn("late。", reply)
+        self.assertNotIn("unknown。", reply)
+
     @unittest.skipUnless(os.getenv("RUN_LIVE_DEEPSEEK") == "1", "真实模型验证需显式开启")
     async def test_live_private_chat_changes_first_choice(self):
         scope = self.projects[0]
         sentences = [
-            ("只找投种子轮的投资人。我最看重能引荐下一轮融资。", "second"),
-            ("种子轮的要求不变，现在我最看重有人引荐工厂试点客户。", "first"),
+            ("只找投种子轮的投资人。我最看重能引荐下一轮融资。", "second", FUNDRAISE),
+            ("种子轮的要求不变，现在我最看重有人引荐工厂试点客户。", "first", "引荐工厂试点客户"),
         ]
-        for text, first in sentences:
+        for text, first, quote in sentences:
             await self.post("founder", "owner-chat", scope=scope, id=str(uuid4()), body=text)
             await self.services["founder"].tick()
             snapshot = (await self.clients["founder"].get("/workspace")).json()
             thread = next(r for r in snapshot["recommendations"] if r["scope"] == scope)
             reply = thread["messages"][-1]["text"]
             self.assertIn("1. " + first, reply)
+            self.assertIn(quote, reply.splitlines()[0])
             self.assertNotIn("late。", reply)
+            self.assertNotIn("unknown。", reply)
 
     async def test_existing_shortlist_moves_to_chat_with_evidence_and_withdrawal(self):
         import discovery_store as state
