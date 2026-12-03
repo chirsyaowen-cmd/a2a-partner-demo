@@ -4,10 +4,12 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
 import httpx
+from openai.types.chat import ChatCompletionMessageFunctionToolCall
 
 import project_introduction
 from partner_web import Instance, workspace
@@ -41,13 +43,35 @@ class ProjectIntroductionTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(quote, model.call_args.args[1]["BP"][2])
                 self.assertEqual(first["facts"], result["facts"])
                 self.assertEqual((first["status"], first["question"]), ("draft", question))
-                result.update(preference="优先引荐种植户", introduction="我们帮种植户监测土壤湿度，希望优先对接种植户。")
-                # 模型可能把本人原话也列为引用，更新偏好时应沿用先前核实的 BP 原文。
-                with patch.dict(result, introduction=first["introduction"],
-                                facts=[{"page": "本人回答", "quote": "后者", "kind": "preference"}]):
-                    self.assertEqual((await submit("answer", first, answer="后者")).status_code, 200)
-                self.assertEqual(model.call_args.args[1]["原问题"], question)
-                self.assertEqual(model.call_args.args[1]["本人回答"], "后者")
+                followup = "试点阶段，你更需要投资人协助评估产品，还是引荐下一家种植户？"
+                sdk = self.enterContext(patch("clarifications.model_client"))
+                create = sdk.return_value.__enter__.return_value.chat.completions.create
+                def tool_response(name, **args):
+                    call = ChatCompletionMessageFunctionToolCall(id="call-id", type="function",
+                        function={"name": name, "arguments": json.dumps(args)})
+                    return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(tool_calls=[call]))])
+
+                read = tool_response("read_project_context")
+                create.side_effect = [read, tool_response("delete_project")]
+                self.assertEqual((await submit("answer", first, answer="懂行业就好")).status_code, 400)
+                self.assertEqual(await projects(), [first])
+                create.side_effect = [read, tool_response("ask_founder", question=followup)]
+                self.assertEqual((await submit("answer", first, answer="懂行业就好")).status_code, 200)
+                pending, = await projects()
+                history = [{"question": question, "answer": "懂行业就好"}]
+                self.assertEqual(pending["fa_history"], history)
+                self.assertEqual((pending["question"], pending["answer"], pending["preference"]), (followup, "", ""))
+                update = tool_response("update_draft", introduction=first["introduction"], preference="优先引荐种植户")
+                create.side_effect = [read, update, read, update]  # 包含后续更换 BP 时重新生成草稿
+                self.assertEqual((await submit("answer", pending, answer="后者")).status_code, 200)
+                request = create.call_args.kwargs
+                self.assertEqual({t["function"]["name"] for t in request["tools"]}, {"ask_founder", "update_draft"})
+                messages = request["messages"]
+                self.assertEqual(json.loads(messages[1]["content"]), {"原问题": followup, "本人回答": "后者"})
+                self.assertEqual(messages[-1]["tool_call_id"], messages[-2]["tool_calls"][0]["id"])
+                context = json.loads(messages[-1]["content"])
+                self.assertEqual(context["此前问答"], history)
+                self.assertEqual(context["材料依据"], first["facts"])
                 self.assertEqual((await submit("confirm", first, introduction="旧版本")).status_code, 409)
                 answered, = await projects()
                 self.assertEqual(answered["facts"], first["facts"])
