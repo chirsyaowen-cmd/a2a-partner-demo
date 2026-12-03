@@ -6,7 +6,7 @@
 <script src="/assets/workspace.js" defer></script>
 </head>
 <body>
-<header class="top"><div class="top-inner"><a class="brand" href="/"><i class="brandmark" aria-hidden="true"></i>合伙人来信</a><div class="identity"><i aria-hidden="true"></i><span id="owner">我的工作台</span></div></div></header>
+<header class="top"><div class="top-inner"><a class="brand" href="/"><i class="brandmark" aria-hidden="true"></i>合伙人来信</a><div class="identity"><i aria-hidden="true"></i><span id="owner">我的工作台</span><button type="button" class="quiet" id="edit-role" aria-haspopup="dialog" aria-controls="role-dialog" disabled>选择身份</button></div></div></header>
 <main class="workspace">
 <aside class="sidebar" id="sidebar"><div class="side-head"><h1>邀约会话</h1><button id="new" class="solid">＋ 新邀约</button></div>
 <div class="filters" role="group" aria-label="筛选会话"><button data-filter="all" aria-pressed="true">全部</button><button data-filter="inbox">收到的</button><button data-filter="sent">发出的</button></div>
@@ -17,6 +17,16 @@
 <div class="composer"><div id="tools" class="tools"></div>
 <form id="form"><label id="target" for="body">消息</label><textarea id="body" maxlength="2000" rows="2" placeholder="输入消息…" required></textarea><label id="opt-inline" hidden><input type="checkbox" id="save-inline"> 记住这条答复，允许以后转述</label><div class="form-foot"><span id="notice" role="status" aria-live="polite"></span><button id="submit" class="solid">发送 ↗</button></div></form></div>
 </section></main>
+<dialog id="role-dialog" aria-labelledby="role-question">
+<form id="role-form">
+<fieldset id="role-options">
+<legend id="role-question">你这次以什么身份参与？</legend>
+<label><input type="radio" name="participant_role" value="investor" required> 投资人</label>
+<label><input type="radio" name="participant_role" value="founder" required> 创业者</label>
+</fieldset>
+<p id="role-notice" role="status"></p>
+<div class="controls"><button type="button" class="action" id="cancel-role">取消</button><button type="submit" class="solid" id="save-role">保存</button></div>
+</form></dialog>
 <dialog id="conversation"><form id="conversation-form">
 <h2 id="dialog-title">确认授权记忆</h2><p id="dialog-question"></p>
 <fieldset id="memory-fields"><legend>允许以后转述的内容</legend>
