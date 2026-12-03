@@ -12,6 +12,9 @@ import directory
 import discovery
 import knowledge
 from partner_web import Instance, workspace
+from invitation_demo import peer_client, deliver
+from a2a.client.errors import A2AClientError
+from a2a.utils.errors import A2AError
 
 
 class ContinuousWorkspacesTest(unittest.IsolatedAsyncioTestCase):
@@ -99,8 +102,19 @@ class ContinuousWorkspacesTest(unittest.IsolatedAsyncioTestCase):
                     inbox = (await clients[receiver].get('/workspace')).json()['inbox']
                     self.assertEqual(len(inbox),1)
                     self.assertEqual(inbox[0]['person'],configs[sender].name)
-                    expected_scope = 'project:'+project if receiver == 0 else 'investor'
+                    expected_scope = 'project:'+project if receiver == 0 else 'invitation:'+inbox[0]['id']
                     self.assertEqual(knowledge.task_scope(configs[receiver].data,inbox[0]['id']),expected_scope)
+                    if receiver == 1:
+                        await post(clients[receiver], 'say',dict(id=inbox[0]['id'],qid=str(uuid4()),body='仅对这个项目，我可以介绍两家工厂。'))
+                        self.assertFalse(knowledge.facts(configs[receiver].data,'investor',shared_only=True))
+                    async with peer_client(configs[receiver].public_url, 'shared') as (_, a2a_client):
+                        original_scope = 'project:'+project if receiver == 0 else None
+                        changed_scope = 'project:'+other_project if receiver == 0 else 'investor'
+                        with self.assertRaises((A2AClientError,A2AError,ValueError)):
+                            await deliver(a2a_client,'希望继续了解合作。',invite_id,configs[sender].name,recipient_scope=changed_scope)
+                        await deliver(a2a_client,'希望继续了解合作。',invite_id,configs[sender].name,recipient_scope=original_scope)
+                    self.assertEqual(knowledge.task_scope(configs[receiver].data,inbox[0]['id']),expected_scope)
+                await ticks()  # Settle newly captured owner speech before checking idle work.
                 calls = mocked.call_count
                 await ticks(4)
                 self.assertEqual(mocked.call_count,calls)

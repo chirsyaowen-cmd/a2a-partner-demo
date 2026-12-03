@@ -10,11 +10,11 @@ from datetime import date
 from uuid import UUID, uuid4
 
 import business_plan
+import projects
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS workspace_identity (
     singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT NOT NULL, secret TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS task_scopes (task TEXT PRIMARY KEY, scope TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS knowledge_versions (
     id TEXT NOT NULL, revision INTEGER NOT NULL, scope TEXT NOT NULL, topic TEXT NOT NULL,
     question TEXT NOT NULL, text TEXT NOT NULL, shared INTEGER NOT NULL, expires_on TEXT,
@@ -58,6 +58,16 @@ def initialize(data):
             db.execute("ALTER TABLE knowledge_versions ADD COLUMN recorded_at TEXT")
         db.execute("INSERT OR IGNORE INTO workspace_identity VALUES(1,?,?)",
                    (str(uuid4()), secrets.token_urlsafe(32)))
+    from clarifications import database
+    with database(data) as db:
+        db.execute("BEGIN IMMEDIATE")
+        projects.initialize(db)
+        if db.execute("SELECT 1 FROM owner.sqlite_master WHERE name='task_scopes'").fetchone():
+            # Retain explicit owner assignments. Old investor recipients have no project binding.
+            db.execute("""INSERT OR IGNORE INTO invitation_projects(task, project_id)
+                          SELECT t.task,p.id FROM owner.task_scopes t
+                          JOIN owner.project_names p ON t.scope='project:'||p.id""")
+            db.execute("DROP TABLE owner.task_scopes")
 
 
 def identity(data):
@@ -81,27 +91,30 @@ def check_scope(scope):
 
 def scope_of(db, task):
     key = str(UUID(task))
-    row = db.execute("SELECT scope FROM task_scopes WHERE task=?", (key,)).fetchone()
-    return row[0] if row else "invitation:" + key
+    project = projects.for_task(db,key)
+    return "project:"+project["id"] if project else "invitation:"+key
 
 
 def task_scope(data, task_id):
-    with connection(data) as db:
+    from clarifications import database
+    with database(data) as db:
         return scope_of(db, task_id)
 
 
 def bind_task(data, task_id, scope):
+    from clarifications import database
     task = str(UUID(task_id))
     scope = check_scope(scope)
-    if scope != "investor" and not scope.startswith("project:"):
-        raise ValueError("邀约只能绑定本地项目或投资人。")
-    with connection(data, write=True) as db:
-        if scope.startswith("project:") and not db.execute(
-            "SELECT 1 FROM projects WHERE project_id=?", (scope.split(":")[1],)).fetchone():
+    if not scope.startswith("project:"):
+        raise ValueError("正式邀约只能绑定本工作台的具体项目。")
+    project_id = scope.removeprefix("project:")
+    with database(data) as db:
+        db.execute("BEGIN IMMEDIATE")
+        if not db.execute("SELECT 1 FROM owner.project_names WHERE id=?", (project_id,)).fetchone():
             raise ValueError("本机没有这个项目。")
-        db.execute("INSERT OR IGNORE INTO task_scopes VALUES(?,?)", (task, scope))
+        db.execute("INSERT OR IGNORE INTO invitation_projects(task,project_id) VALUES(?,?)", (task,project_id))
         if scope_of(db, task) != scope:
-            raise ValueError("邀约已绑定其他范围。")
+            raise ValueError("邀约已绑定其他项目。")
 
 
 def public_fact(row, *, scope_label=None):
@@ -155,7 +168,7 @@ def expiry_for(question, text, value):
 
 
 def write_fact(db, scope, event_id, question, answer, *, topic=None, shared=False,
-               expires_on=None, pending=False):
+               expires_on=None, pending=False, historical=False):
     """Caller holds a write transaction; works with profile.sqlite as main or attached owner."""
     scope = check_scope(scope)
     if scope.startswith("project:") and not db.execute(
@@ -177,20 +190,26 @@ def write_fact(db, scope, event_id, question, answer, *, topic=None, shared=Fals
         raise ValueError("请核对分享范围。")
     topic = checked_text(topic or question[:200] or text[:200], 200)
     raw = json.dumps([text, question, topic, shared, expires_on], ensure_ascii=False)
+    # A chat message's globally qualified task/event key survives project reassignment.
+    if ":owner:" in event_id:
+        origin = db.execute("SELECT scope FROM knowledge_events WHERE event_id=?", (event_id,)).fetchone()
+        if origin:
+            scope = origin["scope"]
     event = db.execute("SELECT input,fact_id FROM knowledge_events WHERE scope=? AND event_id=?",
                        (scope,event_id)).fetchone()
     if event:
         if event["input"] != raw:
             raise ValueError("相同来源编号不能替换原话。")
         return public_fact(db.execute("SELECT * FROM knowledge_current WHERE id=?", (event["fact_id"],)).fetchone())
-    expires_on = expiry_for(question, text, expires_on)
+    if not historical:
+        expires_on = expiry_for(question, text, expires_on)
     old = db.execute("""SELECT id,revision FROM knowledge_current WHERE scope=? AND topic=?
                          ORDER BY revision DESC,id LIMIT 1""", (scope,topic)).fetchone()
     fact_id, revision = (old["id"], old["revision"]+1) if old else (str(uuid4()),1)
     db.execute("""INSERT INTO knowledge_versions
         (id,revision,scope,topic,question,text,shared,expires_on,retracted,event_id,recorded_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))""",
-               (fact_id,revision,scope,topic,question,text,int(shared),expires_on,0,event_id))
+        VALUES(?,?,?,?,?,?,?,?,?,?,CASE WHEN ? THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%fZ','now') END)""",
+               (fact_id,revision,scope,topic,question,text,int(shared),expires_on,0,event_id,historical))
     db.execute("INSERT INTO knowledge_events VALUES(?,?,?,?)", (scope,event_id,raw,fact_id))
     db.execute("DELETE FROM knowledge_pending WHERE fact_id=?", (fact_id,))
     if pending:
@@ -218,7 +237,7 @@ def current_facts(db, scope, day, *, shared_only=False):
 def all_memories(data):
     """Owner-only view, including expired/retracted records and unbound legacy invitations."""
     with connection(data) as db:
-        labels = {"project:"+row[0]: row[1] for row in db.execute("SELECT project_id,filename FROM projects")}
+        labels = {"project:"+row[0]: row[1] for row in db.execute("SELECT id,name FROM project_names")}
         if db.execute("SELECT 1 FROM sqlite_master WHERE name='discovery_questions'").fetchone():
             for row in db.execute("""SELECT fact_scope,peer_name FROM discovery_questions
                 WHERE direction='in' AND fact_scope LIKE 'peer-project:%' AND peer_name!=''
@@ -266,6 +285,10 @@ def revise(data, fact_id, expected_revision, *, text=None, retract=False, shared
                    (fact_id,expected_revision+1,row["scope"],row["topic"],row["question"],new_text,
                     row["shared"] if shared is None else shared,expiry,int(retract),"edit:"+str(uuid4())))
         db.execute("DELETE FROM knowledge_pending WHERE fact_id=?", (fact_id,))
+        if not retract:
+            db.execute("""INSERT INTO invitation_fact_grants(fact_id,revision,task)
+                SELECT fact_id,?,task FROM invitation_fact_grants WHERE fact_id=? AND revision=?""",
+                (expected_revision+1,fact_id,expected_revision))
         if not retract and not row["question"] and new_text != row["text"]:
             db.execute("INSERT INTO knowledge_pending(fact_id,revision) VALUES(?,?)",
                        (fact_id,expected_revision+1))

@@ -3,6 +3,7 @@ import business_plan
 import chat_history
 import model_usage
 import knowledge
+import projects
 import calendar
 import json
 import logging
@@ -42,28 +43,40 @@ def database(data):
 def initialize(data):
     knowledge.initialize(data)
     with database(data) as db:
-        db.executescript("""
-            CREATE TABLE IF NOT EXISTS questions (
-                task TEXT NOT NULL, id TEXT NOT NULL, question TEXT NOT NULL,
-                answer TEXT, author TEXT NOT NULL DEFAULT 'handoff', consent TEXT,
-                PRIMARY KEY(task,id)
-            );
-            CREATE TABLE IF NOT EXISTS answer_memory (
-                id TEXT PRIMARY KEY, project TEXT NOT NULL, topic TEXT NOT NULL,
-                question TEXT NOT NULL, fact TEXT NOT NULL, expires_on TEXT,
-                UNIQUE(project,topic)
-            );
-        """)
+        db.execute("BEGIN IMMEDIATE")
+        projects.initialize(db)
+        db.execute("""CREATE TABLE IF NOT EXISTS questions (
+            task TEXT NOT NULL, id TEXT NOT NULL, question TEXT NOT NULL,
+            answer TEXT, author TEXT NOT NULL DEFAULT 'handoff', consent TEXT,
+            PRIMARY KEY(task,id)
+        )""")
+        legacy = any(row["name"] == "project" for row in db.execute("PRAGMA table_info(answer_memory)"))
+        if legacy:
+            db.execute("ALTER TABLE answer_memory RENAME TO old_answer_memory")
+        db.execute("""CREATE TABLE IF NOT EXISTS answer_memory (
+            id TEXT PRIMARY KEY, scope TEXT NOT NULL, scope_id TEXT NOT NULL,
+            topic TEXT NOT NULL, question TEXT NOT NULL, fact TEXT NOT NULL, expires_on TEXT,
+            CHECK ((scope='general' AND scope_id='') OR (scope IN ('invitation','project') AND scope_id<>'')),
+            UNIQUE(scope,scope_id,topic)
+        )""")
+        if legacy:
+            # 旧版非空的 project 是收件任务号，当时的授权仅限原邀约。
+            db.execute("""INSERT INTO answer_memory(id,scope,scope_id,topic,question,fact,expires_on)
+                SELECT id, CASE WHEN project='' THEN 'general' ELSE 'invitation' END,
+                       project, topic, question, fact, expires_on FROM old_answer_memory ORDER BY rowid""")
+            db.execute("DROP TABLE old_answer_memory")
 
         # Older installations already obtained consent for these exact quotations.
         for old in db.execute("SELECT * FROM answer_memory"):
-            scope = "invitation:"+old["project"] if old["project"] else "general"
+            kind = old["scope_kind"] if "scope_kind" in old.keys() else old["scope"]
+            key = old["scope_id"]
+            scope = kind if kind == "general" else kind + ":" + key
             event = "legacy:" + old["id"]
             if not db.execute("SELECT 1 FROM knowledge_events WHERE event_id=?", (event,)).fetchone():
                 saved = knowledge.write_fact(db,scope,event,old["question"],old["fact"],topic=old["topic"],
-                                     shared=False,expires_on=old["expires_on"])
+                                     shared=False,expires_on=old["expires_on"],historical=True)
                 db.execute("INSERT OR IGNORE INTO invitation_fact_grants VALUES(?,?,?)",
-                           (saved["id"],saved["revision"],old["project"]))
+                           (saved["id"],saved["revision"],key if kind == "invitation" else ""))
 
 
 def clean(value, maximum=2000):
@@ -79,7 +92,9 @@ def thread(data, task, *, owner_view=False):
             item = {key: row[key] for key in ("id", "question", "answer", "author")}
             if owner_view and row["consent"]:
                 consent = json.loads(row["consent"])
-                item["memory"] = {key: consent.get(key) for key in ("scope", "fact", "expires_on")}
+                item["memory"] = {key: consent.get(key) for key in ("scope", "project_id", "fact", "expires_on")}
+                if consent.get("scope") == "project" and not consent.get("project_id"):
+                    item["memory"]["scope"] = "invitation"
             items.append(item)
         return items
 
@@ -159,7 +174,7 @@ def eligible(db, task, day):
         (k.scope IN (?, ?, 'general')) AND NOT k.retracted AND (k.expires_on IS NULL OR k.expires_on>?)
         AND (k.shared OR EXISTS (SELECT 1 FROM invitation_fact_grants g
             WHERE g.fact_id=k.id AND g.revision=k.revision AND g.task IN ('',?)))
-        ORDER BY (k.scope='general'),k.topic,k.id""", (scope,"invitation:"+task,day.isoformat(),task))
+        ORDER BY (k.scope LIKE 'project:%') DESC, (k.scope='general'),k.topic,k.id""", (scope,"invitation:"+task,day.isoformat(),task))
     by_topic = {}
     for record in records:
         by_topic.setdefault(record["topic"],dict(id=f"{record['id']}:{record['revision']}",
@@ -247,13 +262,16 @@ def save_answer(data, task, question_id, answer, memory=None):
             if (expiry and expiry <= start) or (bound and (not expiry or expiry > bound)):
                 raise ValueError("失效日期应晚于今天，并在本人答复限定的期限内。")
         scope = knowledge.scope_of(db,task)
-        if memory and memory["scope"] == "general":
-            scope = "general"
+        if memory:
+            if memory["scope"] == "general":
+                scope = "general"
+            elif not scope.startswith("project:") or memory.get("project_id") != scope.removeprefix("project:"):
+                raise ValueError("请重新确认这封邀约的所属项目后再保存。")
         saved = knowledge.write_fact(db,scope,"answer:" + task + ":" + question_id,
             row["question"],fact if memory else answer,topic=topic if memory else None,
             shared=False,expires_on=expiry.isoformat() if memory and expiry else None)
         db.execute("INSERT OR IGNORE INTO invitation_fact_grants VALUES(?,?,?)",
-                   (saved["id"],saved["revision"],"" if memory and memory["scope"]=="general" else task))
+                   (saved["id"],saved["revision"],task if scope.startswith("invitation:") else ""))
         db.execute("UPDATE questions SET answer=?, author='owner', consent=? WHERE task=? AND id=?",
                    (answer, consent, task, question_id))
         chat_history.append(db, task, "answer:" + question_id, "owner", answer)

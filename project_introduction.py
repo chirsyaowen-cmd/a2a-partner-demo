@@ -14,7 +14,7 @@ class ProjectChanged(ValueError):
 
 
 def projects(db):
-    rows = db.execute("""SELECT project_id, filename, active, revision, introduction, facts,
+    rows = db.execute("""SELECT project_id, name, filename, active, revision, introduction, facts,
                                 question, answer, preference, fa_history, status FROM projects ORDER BY active DESC, rowid DESC""")
     return [dict(row, facts=json.loads(row["facts"]), fa_history=json.loads(row["fa_history"])) for row in rows]
 
@@ -127,6 +127,8 @@ def change(profile, project_id, op, payload):
         row = db.execute("SELECT * FROM projects WHERE project_id=?", (project_id,)).fetchone()
         if not row or row["revision"] != payload.get("revision"):
             raise ProjectChanged("项目已更新，请重新打开项目介绍。")
+        if not row["pages"]:
+            raise ValueError("请先为项目上传 BP。")
         if op == "confirm":
             if not row["introduction"]:
                 raise ValueError("请先生成草稿。")

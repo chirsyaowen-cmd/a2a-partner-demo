@@ -25,6 +25,7 @@ import investor_search
 import business_plan
 import project_introduction
 import clarifications
+import projects
 import reception
 import chat_history
 import discovery
@@ -173,6 +174,12 @@ def workspace(config, port):
             if not page.next_page_token:
                 break
             query.page_token = page.next_page_token
+        with clarifications.database(config.data) as db:
+            db.execute("BEGIN")
+            catalog = projects.catalog(db)
+            assignments = dict(db.execute("SELECT task,project_id FROM invitation_projects"))
+        for item in inbox:
+            item["project_id"] = assignments.get(item["id"])
         with closing(sqlite3.connect(outbox)) as db:
             db.row_factory = sqlite3.Row
             sent = [dict(id=r["id"], body=r["body"], person=r["peer_name"],
@@ -196,9 +203,9 @@ def workspace(config, port):
                 LEFT JOIN investor_memory ON investor_memory.id = profile.id AND participant_role = 'investor'
                 LEFT JOIN projects ON active = 1 AND participant_role = 'founder'
                 WHERE profile.id = 1""").fetchone()
-            projects = project_introduction.projects(db) if row and row["participant_role"] == "founder" else []
+            introductions = project_introduction.projects(db) if row and row["participant_role"] == "founder" else []
         return JSONResponse(dict(name=config.name, peer=config.peer_name, sent=sent, inbox=inbox,
-                                 participant_role=row["participant_role"] if row else None, projects=projects,
+                                 participant_role=row["participant_role"] if row else None, projects=introductions, assignment_projects=catalog,
                                  investor_options=investor_search.OPTIONS if row and row["participant_role"] == "founder" else {},
                                  screening_enabled=bool(row and row["screening_enabled"]),
                                  investor_preference=row["preference"] if row else None,
@@ -335,6 +342,10 @@ def workspace(config, port):
                 except project_introduction.ProjectChanged as exc:
                     return JSONResponse({"error": str(exc)}, 409)
                 return JSONResponse({"message": "项目介绍已保存。"})
+            if op == "assign-project":
+                with clarifications.database(config.data) as db:
+                    project = projects.assign(db, key, payload)
+                return JSONResponse({"project": project})
             if op == "say":
                 msg_id = str(UUID(str(payload.get("qid", ""))))
                 fact = await asyncio.to_thread(chat_history.owner_message, config.data, key, msg_id,
@@ -348,7 +359,10 @@ def workspace(config, port):
                     if not question or question["author"] != "handoff":
                         raise ValueError("本机没有这个待答问题。")
                     draft = await asyncio.to_thread(clarifications.draft_memory, question["question"], answer)
-                    return JSONResponse({"draft":draft})
+                    with clarifications.database(config.data) as db:
+                        project = projects.for_task(db, key)
+                    draft["project_id"] = project["id"] if project else None
+                    return JSONResponse({"draft":draft, "project":project})
                 fact = await asyncio.to_thread(clarifications.save_answer, config.data,key,qid,answer,payload.get("memory"))
                 message = fact.get("notice") if isinstance(fact, dict) else None
                 return JSONResponse({"message": message or "已记住你的回答，对方可以查看。"})
@@ -372,7 +386,9 @@ def workspace(config, port):
                         target = service.recipient(discovery_match_id)
                         url, name = target["url"], target["name"]
                         owner_scope = target["scope"]
-                        recipient_scope = "investor" if owner_scope.startswith("project:") else "project:" + target["project_id"]
+                        if owner_scope == "investor":
+                            owner_scope = "invitation:" + key
+                            recipient_scope = "project:" + target["project_id"]
                     elif investor_id is not None:
                         person = next((p for p in investor_search.PROFILES if p["id"] == investor_id), None)
                         if not person or investor_id not in config.investor_endpoints:
@@ -456,7 +472,7 @@ def workspace(config, port):
                         previous = db.execute("SELECT text FROM sent_turns WHERE invite=? AND id=?",
                                               (key, reply_to)).fetchone()
                     await asyncio.to_thread(knowledge.capture, config.data, scope, "sent:" + key + ":" + qid,
-                                            question, question=previous[0] if previous else "", shared=bool(row[5]))
+                                            question, question=previous[0] if previous else "", shared=False)
                 return JSONResponse({"message":"消息已送达。"})
             return JSONResponse({"message": "已查看答复" if op == "refresh" else "邀约已送达"})
         except (ValueError, TypeError) as exc:

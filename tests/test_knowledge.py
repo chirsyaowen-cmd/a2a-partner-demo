@@ -155,3 +155,20 @@ class KnowledgeTest(unittest.TestCase):
                 knowledge.revise(self.data,saved["id"],2,expires_on="2027-03-05")
             removed = knowledge.revise(self.data,saved["id"],2,retract=True,expires_on=None)
             self.assertEqual(removed["expires_on"],"2027-03-03")
+
+    def test_binding_upgrade_prefers_existing_project_assignment(self):
+        import clarifications
+        assigned,old_only,investor = (str(uuid4()) for _ in range(3))
+        first,second = self.scopes
+        knowledge.bind_task(self.data,assigned,second)
+        with knowledge.connection(self.data,write=True) as db:
+            db.execute("CREATE TABLE task_scopes(task TEXT PRIMARY KEY,scope TEXT NOT NULL)")
+            db.executemany("INSERT INTO task_scopes VALUES(?,?)",
+                           [(assigned,first),(old_only,first),(investor,"investor")])
+        knowledge.initialize(self.data)
+        knowledge.initialize(self.data)
+        self.assertEqual(knowledge.task_scope(self.data,assigned),second)
+        self.assertEqual(knowledge.task_scope(self.data,old_only),first)
+        self.assertEqual(knowledge.task_scope(self.data,investor),"invitation:"+investor)
+        with clarifications.database(self.data) as db:
+            self.assertFalse(db.execute("SELECT 1 FROM owner.sqlite_master WHERE name='task_scopes'").fetchone())

@@ -24,6 +24,7 @@ function allRooms() {
     ({...row, side, key: side + "/" + row.id})));
 }
 function active() { return allRooms().find(row => row.key === selected); }
+function projectById(id) { return snapshot.assignment_projects.find(p => p.id === id); }
 function draft() {
   if (!drafts.has(selected)) drafts.set(selected, {text:"", id:crypto.randomUUID(), mode:null});
   return drafts.get(selected);
@@ -236,9 +237,9 @@ function showProject(id) {
   el("bp-project").value = project?.project_id || "new";
   el("bp-form").reset();
   el("bp-notice").textContent = "";
-  el("bp-current").textContent = project ? "更新此项目的 BP：" + project.filename : "";
-  el("intro-panel").hidden = !project;
-  if (!project) return;
+  el("bp-current").textContent = project?.filename ? "更新此项目的 BP：" + project.filename : "";
+  el("intro-panel").hidden = !project?.filename;
+  if (!project?.filename) return;
   const hasDraft = Boolean(project.introduction);
   el("intro-state").textContent = project.status === "confirmed" ? "已确认的项目介绍" : "项目介绍草稿";
   el("intro-editor").hidden = el("confirm-intro").hidden = el("intro-sources").hidden = !hasDraft;
@@ -267,7 +268,7 @@ function projectOptions(id) {
   const select = el("bp-project");
   select.replaceChildren();
   for (const project of snapshot.projects)
-    select.add(new Option(project.filename + (project.active ? "（当前 BP）" : ""), project.project_id));
+    select.add(new Option((project.name || project.filename) + (project.active ? "（当前 BP）" : ""), project.project_id));
   select.add(new Option("新建项目", "new"));
   showProject(id);
 }
@@ -351,6 +352,49 @@ el("edit-role").onclick = () => {
 el("cancel-role").onclick = () => el("role-dialog").close();
 el("role-dialog").oncancel = event => {
   if (el("save-role").disabled) event.preventDefault();
+};
+let projectTask;
+function openProjectDialog(row) {
+  projectTask = row.id;
+  const choice = el("project-choice");
+  choice.replaceChildren(new Option("未分配项目", ""));
+  for (const p of snapshot.assignment_projects) choice.add(new Option(p.name, p.id));
+  choice.add(new Option("＋ 新建项目", "new"));
+  choice.value = row.project_id || (snapshot.assignment_projects.length ? "" : "new");
+  el("project-name").value = "";
+  el("project-notice").textContent = "";
+  choice.onchange();
+  el("project-dialog").showModal();
+}
+el("edit-project").onclick = () => openProjectDialog(active());
+el("project-choice").onchange = () => {
+  const creating = el("project-choice").value === "new";
+  el("new-project-label").hidden = !creating;
+  el("project-name").required = creating;
+};
+el("cancel-project").onclick = () => el("project-dialog").close();
+el("project-dialog").oncancel = event => {
+  if (el("save-project").disabled) event.preventDefault();
+};
+el("project-form").onsubmit = async event => {
+  event.preventDefault();
+  if (el("save-project").disabled) return;
+  const choice = el("project-choice").value;
+  const selection = choice === "new" ? {name:el("project-name").value.trim()} : {project_id:choice || null};
+  el("save-project").disabled = el("cancel-project").disabled = true;
+  try {
+    const {project} = await post("assign-project", {id:projectTask, ...selection});
+    ++sequence;
+    if (project && !projectById(project.id)) snapshot.assignment_projects.push(project);
+    const room = snapshot.inbox.find(row => row.id === projectTask);
+    if (room) room.project_id = project?.id || null;
+    render();
+    el("project-dialog").close();
+  } catch (error) {
+    el("project-notice").textContent = error.message;
+  } finally {
+    el("save-project").disabled = el("cancel-project").disabled = false;
+  }
 };
 el("role-form").onsubmit = async event => {
   event.preventDefault();
@@ -506,8 +550,12 @@ function drawFeed(room, sender, owner) {
       bubble(feed,isAI ? owner + "的代理人" : name,isAI ? "agent" : "human",e.text,mine,e.at);
       if (room.side === "inbox" && e.event?.startsWith("answer:")) {
         const memory = room.questions.find(q => "answer:"+q.id === e.event)?.memory;
-        if (memory) feed.append(node("div","仅自己可见 · 授权记忆："+memory.fact+"（"+
-          (memory.scope === "project" ? "仅本项目" : "通用")+"，"+(memory.expires_on ? memory.expires_on+" 起停用" : "长期有效")+"）","system"));
+        if (memory) {
+          const scope = memory.scope === "project" ? "项目「"+projectById(memory.project_id).name+"」" :
+            memory.scope === "invitation" ? "仅此次邀约" : "通用";
+          feed.append(node("div","仅自己可见 · 授权记忆："+memory.fact+"（"+scope+"，"+
+            (memory.expires_on ? memory.expires_on+" 起停用" : "长期有效")+"）","system"));
+        }
       }
     }
     if (["已接受","已拒绝"].includes(room.state))
@@ -553,6 +601,10 @@ function render() {
   el("room-state").hidden = !row;
   el("room-state").textContent = row?.state || "";
   el("members").textContent = owner ? sender+"（真人） · "+owner+"（真人） · "+owner+"的 AI 代理人" : "";
+  const project = projectById(row?.project_id);
+  el("edit-project").hidden = row?.side !== "inbox";
+  el("edit-project").textContent = project ? "所属项目 · "+project.name : "选择所属项目";
+  el("edit-project").disabled = busy;
   drawFeed(row, sender, owner);
   const tools = el("tools");
   tools.replaceChildren();

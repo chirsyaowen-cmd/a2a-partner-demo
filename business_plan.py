@@ -26,8 +26,13 @@ def initialize(data):
             facts TEXT NOT NULL DEFAULT '[]', question TEXT NOT NULL DEFAULT '',
             answer TEXT NOT NULL DEFAULT '', preference TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'draft'
         )""")
-        if "fa_history" not in {column[1] for column in db.execute("PRAGMA table_info(projects)")}:
+        columns = {column[1] for column in db.execute("PRAGMA table_info(projects)")}
+        if "fa_history" not in columns:
             db.execute("ALTER TABLE projects ADD COLUMN fa_history TEXT NOT NULL DEFAULT '[]'")
+        if "name" not in columns:
+            db.execute("ALTER TABLE projects ADD COLUMN name TEXT NOT NULL DEFAULT ''")
+        db.execute("""CREATE VIEW IF NOT EXISTS project_names AS SELECT project_id AS id,
+                      coalesce(nullif(name,''), filename) AS name FROM projects""")
         db.execute("CREATE UNIQUE INDEX IF NOT EXISTS active_bp ON projects(active) WHERE active=1")
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='business_plan'").fetchone():
             db.execute("""INSERT INTO projects(project_id,version,filename,pages,passages,active)

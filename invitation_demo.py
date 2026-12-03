@@ -174,13 +174,15 @@ class InvitationHandler(DefaultRequestHandler):
                 existing = page.tasks[0]
                 if get_message_text(existing.history[0]) != get_message_text(message):
                     raise InvalidParamsError(message="该邀约编号已经用于其他正文")
+                if dict(existing.history[0].metadata).get("recipient_scope") != dict(message.metadata).get("recipient_scope"):
+                    raise InvalidParamsError(message="同一邀约编号不能更换所属项目。")
                 task = existing
             else:
                 params.configuration.return_immediately = False
                 task = await super().on_message_send(params, context)
         if task.status.state == WAITING:
-            scope = dict(message.metadata).get("recipient_scope")
-            if scope:
+            scope = dict(task.history[0].metadata).get("recipient_scope")
+            if scope and not page.tasks:
                 import knowledge
                 try:
                     knowledge.bind_task(self.data, task.id, scope)
