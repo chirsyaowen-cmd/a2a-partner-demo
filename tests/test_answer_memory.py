@@ -282,6 +282,21 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(qa,"choose_memory",side_effect=midnight):
             self.assertEqual((await self.ask(other))["author"],"handoff")
 
+    async def test_owner_answer_history_survives_three_rounds_and_restart(self):
+        key,task = await self.invite()
+        q = await self.ask(key)
+        seen = []
+        def inspect(data,scope,question,original,**kwargs):
+            seen.append(original)
+            return dict(coverage="partial",clarity="clear",intent="answering",facts=[],
+                        answer_quote="",missing=["其余信息"],followup="方便补充其余信息吗？")
+        with patch("response_quality.inspect",side_effect=inspect):
+            await self.post("b","answer",id=task,qid=q["id"],answer="工作日在上海")
+            await self.post("b","answer",id=task,qid=q["id"],answer="周末在杭州")
+            qa.initialize(self.recipient)
+            await self.post("b","answer",id=task,qid=q["id"],answer="周末能投入一天")
+        self.assertEqual(seen[-1],"工作日在上海\n周末在杭州\n周末能投入一天")
+
     async def test_migrated_project_grant_survives_edit_and_stays_in_its_project(self):
         _,task = await self.invite()
         _,other = await self.invite(sender="c")

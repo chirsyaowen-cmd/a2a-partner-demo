@@ -3,6 +3,8 @@ import json
 import os
 import tempfile
 import unittest
+import subprocess
+import sys
 from pathlib import Path
 
 import knowledge
@@ -12,6 +14,17 @@ from scripts.eval_response_quality import grade
 
 @unittest.skipUnless(os.getenv("RUN_LIVE_QUALITY") == "1", "设置 RUN_LIVE_QUALITY=1 运行真实模型质量回归")
 class LiveQualityTest(unittest.TestCase):
+    def test_multiturn_owner_flow(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(__file__).resolve().parents[1]
+            for name in ("quality_multiturn.json","quality_holdout.json"):
+                with self.subTest(dataset=name):
+                    output = Path(temporary)/name
+                    result = subprocess.run([sys.executable,str(root/"scripts/eval_quality_multiturn.py"),
+                        "--cases",str(root/"tests/fixtures"/name),"--output",str(output)],
+                        capture_output=True,text=True,timeout=360)
+                    self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+
     def test_annotated_conversations(self):
         cases = json.loads((Path(__file__).parent/"fixtures/response_quality.json").read_text())
         with tempfile.TemporaryDirectory() as temporary:

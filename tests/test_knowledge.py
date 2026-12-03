@@ -70,7 +70,7 @@ class KnowledgeTest(unittest.TestCase):
     def test_pending_retry_keeps_original_and_idles_after_success(self):
         scope = self.scopes[0]
         original = knowledge.capture(self.data,scope,"chat:1","这次只找种子轮")
-        with patch("model_usage.ask",side_effect=[{},accepted("", "这次只找种子轮")]) as ask:
+        with patch("model_usage.ask",side_effect=[{},accepted("", "这次只找种子轮"),{"assessment_valid":True}]) as ask:
             self.assertEqual(knowledge.process_pending(self.data),0)
             self.assertEqual(knowledge.facts(self.data,scope),[])
             self.assertEqual(knowledge.all_memories(self.data)[0]["text"],original["text"])
@@ -79,7 +79,7 @@ class KnowledgeTest(unittest.TestCase):
                 db.execute("UPDATE knowledge_pending SET due=0")
             self.assertEqual(knowledge.process_pending(self.data),1)
             self.assertEqual(knowledge.process_pending(self.data),0)
-            self.assertEqual(ask.call_count,2)
+            self.assertEqual(ask.call_count,3)
         [fixed] = knowledge.facts(self.data,scope)
         self.assertEqual((fixed["topic"],fixed["text"]),("投资轮次",original["text"]))
 
@@ -145,7 +145,7 @@ class KnowledgeTest(unittest.TestCase):
             knowledge.revise(self.data,saved["id"],1,text="目前只投成长期")
             ask.return_value = accepted("", "目前只投成长期", "轮次")
             self.assertEqual(knowledge.process_pending(self.data),1)
-            self.assertEqual(ask.call_count,5)
+            self.assertEqual(ask.call_count,6)
 
     def test_relative_deadline_does_not_restart_on_edit_or_retraction(self):
         with patch("clarifications.today",return_value=date(2027,1,3)):

@@ -64,6 +64,8 @@ def initialize(data):
             db.execute("ALTER TABLE knowledge_versions ADD COLUMN qualification TEXT NOT NULL DEFAULT 'accepted'")
             db.execute("""UPDATE knowledge_versions SET qualification='pending' WHERE (id,revision)
                           IN (SELECT fact_id,revision FROM knowledge_pending)""")
+        if "fact_key" not in {column[1] for column in db.execute("PRAGMA table_info(knowledge_versions)")}:
+            db.execute("ALTER TABLE knowledge_versions ADD COLUMN fact_key TEXT")
         response_quality.initialize(db)
         db.execute("INSERT OR IGNORE INTO workspace_identity VALUES(1,?,?)",
                    (str(uuid4()), secrets.token_urlsafe(32)))
@@ -180,7 +182,8 @@ def expiry_for(question, text, value):
 
 
 def write_fact(db, scope, event_id, question, answer, *, topic=None, shared=False,
-               expires_on=None, pending=False, historical=False):
+               expires_on=None, pending=False, historical=False, fact_key=None,
+               replaces=None, replaces_revision=None, reviewed=False):
     """Caller holds a write transaction; works with profile.sqlite as main or attached owner."""
     scope = check_scope(scope)
     if scope.startswith("project:") and not db.execute(
@@ -204,6 +207,8 @@ def write_fact(db, scope, event_id, question, answer, *, topic=None, shared=Fals
         raise ValueError("请核对分享范围。")
     topic = checked_text(topic or question[:200] or text[:200], 200)
     raw = json.dumps([text, question, topic, shared, expires_on], ensure_ascii=False)
+    if reviewed:
+        raw = json.dumps([text,question,topic,shared,expires_on,fact_key,replaces,replaces_revision],ensure_ascii=False)
     # A chat message's globally qualified task/event key survives project reassignment.
     if ":owner:" in event_id:
         origin = db.execute("SELECT scope FROM knowledge_events WHERE event_id=?", (event_id,)).fetchone()
@@ -219,6 +224,25 @@ def write_fact(db, scope, event_id, question, answer, *, topic=None, shared=Fals
         expires_on = expiry_for(question, text, expires_on)
     old = db.execute("""SELECT id,revision FROM knowledge_current WHERE scope=? AND topic=? AND qualification='accepted'
                          ORDER BY revision DESC,id LIMIT 1""", (scope,topic)).fetchone()
+    if reviewed:
+        old = None
+        if replaces:
+            old = db.execute("SELECT * FROM knowledge_current WHERE id=? AND scope=? AND qualification='accepted' AND NOT retracted",
+                             (replaces,scope)).fetchone()
+            if not old or old["revision"] != replaces_revision:
+                raise ValueError("要更新的事实已变化，请重新核对。")
+            if old["fact_key"] not in (None,"other",fact_key):
+                raise ValueError("只能更新同一个事实字段。")
+        if fact_key and fact_key != "other":
+            from clarifications import today
+            current = db.execute("""SELECT * FROM knowledge_current WHERE scope=? AND fact_key=? AND NOT retracted
+                AND qualification='accepted' AND (expires_on IS NULL OR expires_on>?)""",
+                                 (scope,fact_key,today().isoformat())).fetchall()
+            if any(item["id"] != replaces for item in current):
+                if len(current) == 1 and current[0]["text"] == text:
+                    old = current[0]
+                else:
+                    raise ValueError("这个字段已有事实，请明确要更新哪条记录。")
     if pending:
         old = None
     fact_id, revision = (old["id"], old["revision"]+1) if old else (str(uuid4()),1)
@@ -227,6 +251,8 @@ def write_fact(db, scope, event_id, question, answer, *, topic=None, shared=Fals
         VALUES(?,?,?,?,?,?,?,?,?,?,CASE WHEN ? THEN NULL ELSE strftime('%Y-%m-%dT%H:%M:%fZ','now') END)""",
                (fact_id,revision,scope,topic,question,text,int(shared),expires_on,0,event_id,historical))
     db.execute("INSERT INTO knowledge_events VALUES(?,?,?,?)", (scope,event_id,raw,fact_id))
+    if fact_key:
+        db.execute("UPDATE knowledge_versions SET fact_key=? WHERE id=? AND revision=?",(fact_key,fact_id,revision))
     db.execute("DELETE FROM knowledge_pending WHERE fact_id=?", (fact_id,))
     if pending:
         db.execute("UPDATE knowledge_versions SET qualification='pending' WHERE id=? AND revision=?", (fact_id, revision))
@@ -302,6 +328,8 @@ def revise(data, fact_id, expected_revision, *, text=None, retract=False, shared
                    (fact_id,expected_revision+1,row["scope"],row["topic"],row["question"],new_text,
                     row["shared"] if shared is None else shared,expiry,int(retract),"edit:"+str(uuid4())))
         db.execute("DELETE FROM knowledge_pending WHERE fact_id=?", (fact_id,))
+        db.execute("UPDATE knowledge_versions SET fact_key=? WHERE id=? AND revision=?",
+                   (row["fact_key"],fact_id,expected_revision+1))
         if retract or new_text != row["text"]:
             descendants = db.execute("""WITH RECURSIVE descendants(id) AS (
                 SELECT child_id FROM knowledge_derivations WHERE parent_id=?
@@ -360,14 +388,16 @@ def store_reviewed(db, scope, event_id, question, original, result, *, shared=Fa
     saved = []
     for index, fact in enumerate(result["facts"]):
         item = write_fact(db, scope, f"{event_id}:{index}", question, fact["quote"],
-                          topic=fact["topic"], shared=shared, expires_on=expires_on)
+                          topic=fact["topic"], shared=shared, expires_on=expires_on,reviewed=True,
+                          fact_key=fact.get("fact_key","other"),replaces=fact.get("replaces"),
+                          replaces_revision=fact.get("replaces_revision"))
         saved.append(item)
     if saved and response_quality.answer_status(result) == "answered":
         matched = next((f for f in saved if f["text"] == result["answer_quote"]), None)
         if matched:
             return saved, matched
         matched = write_fact(db, scope, event_id+":answer", question, result["answer_quote"],
-                             topic=question[:200], shared=shared, expires_on=expires_on)
+                             topic=question[:200], shared=shared, expires_on=expires_on,reviewed=True)
         return saved, matched
     return saved, None
 
@@ -384,7 +414,7 @@ def process_pending(data, limit=5, *, daily_budget=20000):
             attempts = row["attempts"] + 1
             db.execute("UPDATE knowledge_pending SET due=?,attempts=? WHERE fact_id=?",
                        (time.time()+min(86400,60*2**min(attempts,10)),attempts,row["id"]))
-            previous = [dict(r) for r in db.execute("""SELECT id,topic,text,revision FROM knowledge_current
+            previous = [dict(r) for r in db.execute("""SELECT id,topic,text,revision,fact_key FROM knowledge_current
                 WHERE scope=? AND retracted=0 AND qualification='accepted' AND id IN (
                     SELECT id FROM knowledge_versions WHERE revision=1 AND rowid < (
                         SELECT rowid FROM knowledge_versions WHERE id=? AND revision=1)) ORDER BY revision DESC,id LIMIT 24""",
@@ -399,6 +429,14 @@ def process_pending(data, limit=5, *, daily_budget=20000):
                                 (row["id"],row["revision"],attempts)).fetchone()
             if not active:
                 continue
+            if (row["fact_key"] and len(result["facts"]) == 1
+                    and result["facts"][0].get("fact_key") == row["fact_key"]
+                    and result["facts"][0]["quote"] == row["text"]):
+                db.execute("UPDATE knowledge_versions SET qualification='accepted',topic=? WHERE id=? AND revision=?",
+                           (result["facts"][0]["topic"],row["id"],row["revision"]))
+                db.execute("DELETE FROM knowledge_pending WHERE fact_id=?",(row["id"],))
+                done += 1
+                continue
             # Raw capture remains auditable, but only the reviewed facts enter retrieval.
             db.execute("UPDATE knowledge_versions SET qualification='rejected' WHERE id=? AND revision=?",
                        (row["id"],row["revision"]))
@@ -408,11 +446,6 @@ def process_pending(data, limit=5, *, daily_budget=20000):
                 saved.append(answer_fact)
             db.executemany("INSERT OR IGNORE INTO knowledge_derivations VALUES(?,?)",
                            [(row["id"],fact["id"]) for fact in saved if fact["id"] != row["id"]])
-            for fact in result["facts"]:
-                replacement = next((p for p in previous if p["id"] == fact.get("replaces")), None)
-                if replacement:
-                    db.execute("UPDATE knowledge_versions SET qualification='rejected' WHERE id=? AND revision=?",
-                               (replacement["id"],replacement["revision"]))
             for fact in saved:
                 db.execute("""INSERT OR IGNORE INTO invitation_fact_grants(fact_id,revision,task)
                     SELECT ?,?,task FROM invitation_fact_grants WHERE fact_id=? AND revision=?""",

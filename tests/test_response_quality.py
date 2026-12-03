@@ -10,7 +10,7 @@ import test_discovery
 
 
 def decision(coverage="none", intent="answering", facts=None, quote="", missing=None):
-    return dict(coverage=coverage, clarity="clear", intent=intent, facts=facts or [],
+    return dict(assessment_valid=True,coverage=coverage, clarity="clear", intent=intent, facts=facts or [],
                 answer_quote=quote, missing=missing or [], followup="这次试点已经收到款了吗？")
 
 
@@ -90,7 +90,7 @@ class ResponseQualityTest(unittest.IsolatedAsyncioTestCase):
             first = service.answer(qid,"没有付费")
             second = service.answer(qid,"没有付费")
             self.assertEqual(first["id"],second["id"])
-            self.assertEqual(model.call_count,1)
+            self.assertEqual(model.call_count,2)
 
     async def test_irrelevant_chat_never_becomes_matching_fact(self):
         service = self.service("owner","founder")

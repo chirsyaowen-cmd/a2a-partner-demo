@@ -673,9 +673,18 @@ class Discovery:
         if row["status"] in ("deferred", "declined", "needs_information"):
             return self._reply(request_id, row["status"])
         if row["source_kind"] == "owner_reply" and row["assessment"]:
-            result = json.loads(row["assessment"])
-            source = dict(id="reply:"+request_id, revision=state.digest(row["answer"]), text=result["answer_quote"])
-            return self._reply(request_id, "answered", source, "owner")
+            turns = json.loads(row["answer_history"]) or [row["answer"]]
+            try:
+                result = await asyncio.to_thread(response_quality.inspect,self.data,fact_scope,row["question"],
+                    "\n".join(turns),turns=turns,previous=knowledge.facts(self.data,fact_scope),
+                    evidence_only=True,daily_budget=self.budget)
+            except (ValueError,model_usage.BudgetExceeded):
+                return self._reply(request_id,"unavailable")
+            if not self._setting(row["scope"],published=True):
+                return self._reply(request_id,"unavailable")
+            status = response_quality.answer_status(result,row["followup_count"])
+            source = dict(id="reply:"+request_id,revision=state.digest(turns),text=result["answer_quote"])
+            return self._reply(request_id,status,source if status=="answered" else None,"owner")
         if row["source_kind"] == "owner":
             current = candidates.get(row["source_id"])
             if current is None:
@@ -691,7 +700,7 @@ class Discovery:
             if row["status"] == "unavailable" and row["next_run"] > time.time():
                 return self._reply(request_id, "unavailable")
 
-        # Matching the original question can reuse a scoped owner reply without a model.
+        # Only current, scoped evidence is eligible; quality results are cached separately.
         chosen = None
         allowable = []
         source_bytes = 0
@@ -744,7 +753,8 @@ class Discovery:
     async def _verified_reply(self, row, source, author):
         try:
             result = await asyncio.to_thread(response_quality.inspect, self.data, row["fact_scope"],
-                row["question"], source["text"], daily_budget=self.budget)
+                row["question"], source["text"], daily_budget=self.budget,
+                previous=knowledge.facts(self.data,row["fact_scope"]),evidence_only=True)
         except (ValueError, model_usage.BudgetExceeded):
             return self._reply(row["id"], "unavailable")
         live = self._setting(row["scope"], published=True)
@@ -766,15 +776,26 @@ class Discovery:
             row = db.execute("SELECT * FROM discovery_questions WHERE direction='in' AND id=?", (question_id,)).fetchone()
             if row is None:
                 raise ValueError("没有找到需要本人回答的问题。")
+            if row["status"] == "answered" and row["answer"] != text:
+                raise ValueError("问题已答复，可以在记忆中更新原话。")
             if row["answer"] == text and row["assessment"]:
                 result = json.loads(row["assessment"])
                 fact = next((f for f in knowledge.facts(self.data,row["fact_scope"]) if f["id"] == row["source_id"]), {})
                 return dict(fact, answer_status=row["status"], notice=response_quality.notice(result,row["status"]))
             previous_answer = row["answer"]
+            previous_history = row["answer_history"]
             scope = row["fact_scope"]
             self._own_scope(db, row["scope"], confirmed=True)
-        combined = "\n".join(part for part in (previous_answer, text) if part)
-        result = response_quality.inspect(self.data, scope, row["question"], combined, daily_budget=self.budget)
+        history = json.loads(previous_history) or ([previous_answer] if previous_answer else [])
+        turns = history if history and history[-1] == text else history + [text]
+        with state.database(self.data) as db:
+            updated = db.execute("""UPDATE discovery_questions SET answer_history=? WHERE direction='in' AND id=?
+                AND answer_history=? AND answer IS ?""",(state.dump(turns),question_id,previous_history,previous_answer))
+            if not updated.rowcount:
+                raise ValueError("问题已更新，请刷新后补充。")
+        combined = "\n".join(turns)
+        result = response_quality.inspect(self.data, scope, row["question"], combined, daily_budget=self.budget,
+                                          turns=turns,previous=knowledge.facts(self.data,scope))
         with state.database(self.data) as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT * FROM discovery_questions WHERE direction='in' AND id=?",
@@ -785,7 +806,7 @@ class Discovery:
             settings = state.settings(db, row["scope"])
             if not settings or not settings[0]["enabled"] or not settings[0]["published"]:
                 raise PermissionError("请先为该范围开启对外发现。")
-            if row["answer"] != previous_answer:
+            if row["answer"] != previous_answer or row["answer_history"] != state.dump(turns):
                 raise ValueError("问题已更新，请刷新后补充。")
             if row["status"] == "answered" and row["answer"] != text:
                 raise ValueError("问题已答复，可以在记忆中更新原话。")
@@ -794,13 +815,14 @@ class Discovery:
             saved, fact = knowledge.store_reviewed(db, scope, event, row["question"], combined, result, shared=True)
             db.execute("""
                 UPDATE discovery_questions SET status=?,source_kind=?,source_id=?,answer=?,assessment=?,followup=?,
-                    followup_count=followup_count+?
+                    followup_count=followup_count+?,answer_history=?
                 WHERE direction='in' AND id=?
             """, (status,"owner" if fact else ("owner_reply" if status == "answered" else None),
                   fact["id"] if fact else None,text,state.dump(result),
-                  result["followup"] if status == "waiting_owner" else None, int(status == "waiting_owner"), question_id))
+                  result["followup"] if status == "waiting_owner" else None, int(status == "waiting_owner"), state.dump(turns),question_id))
         self.wake()
-        return dict(fact or (saved[0] if saved else {}), answer_status=status, notice=response_quality.notice(result,status))
+        return dict(fact or (saved[0] if saved else {}), answer_status=status, notice=response_quality.notice(result,status),
+                    review_attempts=result.get("review_attempts",1))
 
     def _match_operation(self, match_id, *, ignore):
         match_id = _uuid(match_id)

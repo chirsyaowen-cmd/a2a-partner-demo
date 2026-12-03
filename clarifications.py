@@ -53,7 +53,7 @@ def initialize(data):
             PRIMARY KEY(task,id)
         )""")
         columns = {row[1] for row in db.execute("PRAGMA table_info(questions)")}
-        for column, declaration in (("assessment", "TEXT"), ("followup", "TEXT"), ("followup_count", "INTEGER NOT NULL DEFAULT 0")):
+        for column, declaration in (("assessment", "TEXT"), ("followup", "TEXT"), ("followup_count", "INTEGER NOT NULL DEFAULT 0"), ("answer_history", "TEXT NOT NULL DEFAULT '[]'")):
             if column not in columns:
                 db.execute(f"ALTER TABLE questions ADD COLUMN {column} {declaration}")
         legacy = any(row["name"] == "project" for row in db.execute("PRAGMA table_info(answer_memory)"))
@@ -226,7 +226,9 @@ def record_question(data, task, question_id, question):
     source = next((item for item in candidates if item["id"] == selected), None)
     if source:
         try:
-            checked = response_quality.inspect(data, knowledge.task_scope(data,task), question, source["fact"], daily_budget=None)
+            scope = knowledge.task_scope(data,task)
+            checked = response_quality.inspect(data, scope, question, source["fact"], daily_budget=None,
+                                                previous=knowledge.facts(data,scope),evidence_only=True)
             if response_quality.answer_status(checked) != "answered":
                 selected = None
         except (ValueError, model_usage.BudgetExceeded):
@@ -280,12 +282,21 @@ def save_answer(data, task, question_id, answer, memory=None):
             scope = "general"
         elif not scope.startswith("project:") or memory.get("project_id") != scope.removeprefix("project:"):
             raise ValueError("请重新确认这封邀约的所属项目后再保存。")
-    combined = "\n".join(part for part in (previous, answer) if part)
-    result = response_quality.inspect(data, scope, row["question"], combined, daily_budget=None)
+    history = json.loads(row["answer_history"]) or ([previous] if previous else [])
+    turns = history if history and history[-1] == answer else history + [answer]
+    serialized = json.dumps(turns,ensure_ascii=False)
+    with database(data) as db:
+        updated = db.execute("""UPDATE questions SET answer_history=? WHERE task=? AND id=?
+            AND answer_history=? AND answer IS ?""",(serialized,task,question_id,row["answer_history"],previous))
+        if not updated.rowcount:
+            raise ValueError("问题已更新，请刷新。")
+    combined = "\n".join(turns)
+    result = response_quality.inspect(data, scope, row["question"], combined, daily_budget=None,
+                                      turns=turns, previous=knowledge.facts(data,scope))
     with database(data) as db:
         db.execute("BEGIN IMMEDIATE")
         current = db.execute("SELECT * FROM questions WHERE task=? AND id=?", (task,question_id)).fetchone()
-        if current["answer"] != previous:
+        if current["answer"] != previous or current["answer_history"] != serialized:
             raise ValueError("问题已更新，请刷新。")
         if knowledge.scope_of(db, task) != original_scope:
             raise ValueError("邀约所属项目已更新，请刷新。")
@@ -298,8 +309,8 @@ def save_answer(data, task, question_id, answer, memory=None):
                        (item["id"],item["revision"],task if scope.startswith("invitation:") else ""))
         author = "owner" if status == "answered" else ("handoff" if status == "waiting_owner" else status)
         db.execute("""UPDATE questions SET answer=?,author=?,consent=?,assessment=?,followup=?,
-            followup_count=followup_count+? WHERE task=? AND id=?""",
+            followup_count=followup_count+?,answer_history=? WHERE task=? AND id=?""",
             (answer,author,consent,json.dumps(result,ensure_ascii=False),result["followup"],
-             int(status=="waiting_owner"),task,question_id))
+             int(status=="waiting_owner"),json.dumps(turns,ensure_ascii=False),task,question_id))
         chat_history.append(db, task, event, "owner", answer)
         return dict(fact or {},notice=response_quality.notice(result,status),answer_status=status)

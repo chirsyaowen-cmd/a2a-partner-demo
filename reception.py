@@ -65,7 +65,9 @@ def receive(data, task, turn_id, body, name, reply_to=None):
     if kind == "quote":
         source = next((item for item in candidates if item["id"] == proposal.get("id")), None)
         try:
-            checked = response_quality.inspect(data,knowledge.task_scope(data,task),body,source["fact"],daily_budget=None) if source else None
+            scope = knowledge.task_scope(data,task)
+            checked = response_quality.inspect(data,scope,body,source["fact"],daily_budget=None,
+                previous=knowledge.facts(data,scope),evidence_only=True) if source else None
         except (ValueError, model_usage.BudgetExceeded):
             checked = None
         if checked is None or response_quality.answer_status(checked) != "answered":
