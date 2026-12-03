@@ -295,6 +295,7 @@ async function saveProject(work, message) {
     projectOptions(result.id || snapshot.projects.find(project => project.active)?.project_id);
     el("bp-notice").textContent = editingProject?.introduction ? result.message :
       "BP 已保存。暂未取得介绍，请检查模型配置后点击「生成介绍草稿」。";
+    return result.id;
   } catch (error) {
     el("bp-notice").textContent = error.message;
   } finally {
@@ -319,9 +320,13 @@ el("edit-intro-answer").onclick = () => {
 el("answer-intro").onclick = () => changeIntro("answer", {
   answer: el("intro-answer").value, introduction: el("intro-text").value
 });
-el("confirm-intro").onclick = () => changeIntro("confirm", {introduction: el("intro-text").value});
+el("confirm-intro").onclick = async () => {
+  const id = await changeIntro("confirm", {introduction: el("intro-text").value});
+  if (id)
+    await window.openIntake("project:" + id, true);
+};
 
-el("bp-form").onsubmit = event => {
+el("bp-form").onsubmit = async event => {
   event.preventDefault();
   const file = el("bp-file").files[0];
   if (!file) return;
@@ -331,7 +336,7 @@ el("bp-form").onsubmit = event => {
   }
   const query = new URLSearchParams({name: file.name, project: editingProject?.project_id || "new"});
   if (editingProject) query.set("revision", editingProject.revision);
-  saveProject(async () => {
+  const id = await saveProject(async () => {
     const response = await fetch("/workspace/bp?" + query, {
       method: "POST", headers: {"Content-Type":"application/pdf", "X-Workspace-Action":"1"}, body: file
     });
@@ -341,6 +346,7 @@ el("bp-form").onsubmit = event => {
     }
     return {id: response.headers.get("X-Project-Id"), message: "已根据 BP 生成介绍草稿。"};
   }, "正在读取 PDF 并生成介绍…");
+  if (id) await window.openIntake("project:" + id, true);
 };
 el("edit-role").onclick = () => {
   const form = el("role-form");
@@ -411,6 +417,7 @@ el("role-form").onsubmit = async event => {
     render();
     el("role-dialog").close();
     await load().catch(e => notice(e.message, true));
+    if (role === "investor") await window.openIntake("investor", true);
   } catch {
     el("role-notice").textContent = "未能确认保存结果，请重试。";
   } finally {
@@ -467,6 +474,7 @@ el("preference-form").onsubmit = async event => {
     el("preference-dialog").close();
     render();
     notice("已记住投资偏好。");
+    await window.openIntake("investor", true);
   } catch (error) {
     el("preference-notice").textContent = error.message;
     await load().catch(e => notice(e.message, true));

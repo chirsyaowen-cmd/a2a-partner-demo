@@ -217,7 +217,8 @@ def workspace(config, port):
         return JSONResponse(await asyncio.to_thread(service.snapshot))
 
     async def memories_snapshot(request):
-        return JSONResponse({"memories": await asyncio.to_thread(knowledge.all_memories, config.data)})
+        return JSONResponse({"memories": await asyncio.to_thread(knowledge.all_memories, config.data),
+                             "mandates": await asyncio.to_thread(service.intake_memories)})
 
     bp_upload_slot = asyncio.Semaphore(1)
 
@@ -250,6 +251,9 @@ def workspace(config, port):
             payload = await request.json()
             if not isinstance(payload, dict):
                 raise ValueError("请求格式有误。")
+            if op in ("intake-start", "intake-interpret", "intake-confirm"):
+                result = await asyncio.to_thread(service.intake, payload.get("scope"), op.removeprefix("intake-"), payload)
+                return JSONResponse(result)
             if op == "discovery-configure":
                 await asyncio.to_thread(service.configure, payload.get("scope"), payload)
                 return JSONResponse({"message": "发现设置已保存，后台将继续处理。"})

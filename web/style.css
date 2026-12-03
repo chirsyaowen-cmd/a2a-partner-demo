@@ -161,3 +161,9 @@ dialog .controls { justify-content:flex-end; margin-top:12px; }
 #memories-dialog { width:min(760px,94vw); max-height:90dvh; overflow:auto; }
 #memories-notice { margin-top:10px; color:var(--forest); font-size:13px; }
 #memories-notice.error { color:#a5452d; }
+
+#intake-panel { margin-top:14px; }
+#intake-panel textarea { display:block; width:100%; margin-top:8px; }
+#intake-status { color:var(--quiet); margin-top:8px; }
+#intake-panel .discovery-card-head { align-items:center; }
+#edit-intake { margin-top:10px; }

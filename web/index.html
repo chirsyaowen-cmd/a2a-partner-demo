@@ -5,6 +5,7 @@
 <title>合伙人来信</title><link rel="stylesheet" href="/assets/style.css">
 <script src="/assets/workspace.js" defer></script>
 <script src="/assets/discovery.js" defer></script>
+<script src="/assets/intake.js" defer></script>
 </head>
 <body>
 <header class="top"><div class="top-inner"><a class="brand" href="/"><i class="brandmark" aria-hidden="true"></i>合伙人来信</a><div class="identity"><i aria-hidden="true"></i><span id="owner">我的工作台</span><button type="button" class="quiet" id="edit-preference" aria-haspopup="dialog" aria-controls="preference-dialog" hidden>投资偏好</button><button type="button" class="quiet" id="edit-role" aria-haspopup="dialog" aria-controls="role-dialog" disabled>选择身份</button><button type="button" class="quiet" id="open-discovery" hidden>持续发现</button><button type="button" class="quiet" id="open-memories">我的记忆</button><button type="button" class="quiet" id="find-investors" hidden>找投资人</button><button type="button" class="quiet" id="edit-bp" aria-haspopup="dialog" hidden>上传 BP</button></div></div></header>
@@ -82,9 +83,13 @@
 <button type="button" class="quiet" id="revise-preference" hidden>返回修改</button>
 <button type="submit" class="solid" id="submit-preference">核对偏好</button>
 </div></form></dialog>
+<dialog id="intake-dialog" aria-labelledby="intake-title">
+<div class="discovery-header"><div><h2 id="intake-title">我的委托</h2><p>自己的 Agent · 开场问答</p></div><button type="button" class="quiet" id="intake-close">关闭</button></div>
+<p id="intake-status" role="status" aria-live="polite"></p><div id="intake-panel"></div>
+</dialog>
 <dialog id="memories-dialog" aria-labelledby="memories-heading">
 <div class="discovery-header"><div><h2 id="memories-heading">我的记忆</h2><p>查看、修改或撤回 Agent 记住的内容。</p></div><button type="button" class="quiet" id="close-memories">关闭</button></div>
-<p id="memories-notice" role="status" aria-live="polite"></p><div id="all-memories"></div>
+<p id="memories-notice" role="status" aria-live="polite"></p><div id="mandate-memories"></div><div id="all-memories"></div>
 </dialog>
 <dialog id="discovery-dialog" aria-labelledby="discovery-heading">
 <div class="discovery-header"><div><h2 id="discovery-heading">持续发现</h2><p>你的 Agent 会持续寻找合适的人，并在需要时向你提问。</p></div><button type="button" class="quiet" id="close-discovery">关闭</button></div>
@@ -92,6 +97,7 @@
 <div id="discovery-content">
 <label>选择范围<select id="discovery-scope"></select></label>
 <p id="discovery-empty" hidden>请先确认一个项目介绍，再开启持续发现。</p>
+<button type="button" class="action" id="edit-intake" hidden>和 Agent 核对委托</button>
 <form id="discovery-form">
 <label>公开介绍<textarea id="discovery-summary" rows="3" maxlength="2000" placeholder="填写愿意分享给对方的介绍"></textarea></label>
 <label>我的私有需求<textarea id="discovery-criteria" rows="3" maxlength="2000" placeholder="填写你的筛选想法，仅供自己的 Agent 判断"></textarea></label>

@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID
 
+import mandate
 import uvicorn
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -109,7 +110,7 @@ def validate_card(value: object, entry_id: str) -> dict:
         raise ValueError("卡片必须是 JSON 对象。")
     required = {"id", "owner_id", "kind", "project_id", "name", "url", "summary",
                 "fields", "revision", "active", "evidence_revision"}
-    if set(value) != required:
+    if set(value) - {"funding"} != required:
         raise ValueError("卡片字段不符合目录 schema。")
     card = dict(value)
     if card["id"] != entry_id:
@@ -153,6 +154,10 @@ def validate_card(value: object, entry_id: str) -> dict:
             raise ValueError(f"fields.{field} 每项须为 1 至 {MAX_FIELD_VALUE} 字。")
         normalized_fields[field] = [item.strip() for item in values]
     card["fields"] = normalized_fields
+    if "funding" in card:
+        card["funding"] = mandate.public_details(card["kind"], card["funding"])
+        if not card["active"] and card["funding"]:
+            raise ValueError("撤下的卡片不能包含单笔金额或案例。")
     if type(card["revision"]) is not int or not 1 <= card["revision"] < 2**63:
         raise ValueError("revision 必须是正整数。")
     if type(card["active"]) is not bool:

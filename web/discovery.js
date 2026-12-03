@@ -99,6 +99,7 @@
       card.append(heading);
       if (match.summary) card.append(line("p", match.summary));
       if (match.reason) card.append(line("p", match.reason));
+      if (match.funding_reason) card.append(line("p", match.funding_reason));
       const history = [...(match.history || []), ...(match.questions || [])];
       if (history.length) {
         const details = document.createElement("details");
@@ -127,7 +128,7 @@
   }
   function renderMemories(container, memories, all = false) {
     container.replaceChildren();
-    if (!memories.length) container.append(line("p", "还没有记住的回答。", "discovery-hint"));
+    if (!memories.length) container.append(line("p", "还没有来自邀约或发现追问的回答。", "discovery-hint"));
     for (const fact of memories) {
       const card = line("article", "", "discovery-card");
       card.append(line("strong", fact.topic || fact.question || "我的回答"), line("p", fact.text));
@@ -178,6 +179,7 @@
     select.parentElement.hidden = !scope;
     get("discovery-empty").hidden = Boolean(scope);
     get("discovery-form").hidden = !scope;
+    get("edit-intake").hidden = !scope;
     if (!dirty) showSettings();
     renderQuestions(); renderMatches();
     renderMemories(get("discovery-memories"), (data.memories || []).filter(item => item.scope === scope || item.scope === "general"));
@@ -202,6 +204,14 @@
       const response = await fetch("/workspace/memories", {cache:"no-store"});
       const result = await response.json();
       if (!response.ok) throw Error(result.error || "无法读取记忆。");
+      const mandates = get("mandate-memories");
+      mandates.replaceChildren();
+      for (const item of result.mandates || []) {
+        const card = line("article", "", "discovery-card");
+        card.append(line("strong", scopeName(item.scope)), line("p", item.text),
+          action("和 Agent 核对委托", () => window.openIntake(item.scope)));
+        mandates.append(card);
+      }
       renderMemories(get("all-memories"), result.memories || [], true);
     } catch (error) { message(error.message, true); }
   }
@@ -209,12 +219,30 @@
   get("close-memories").onclick = () => memoriesDialog.close();
   memoriesDialog.onclose = () => { editing = false; };
   window.refreshDiscovery = refresh;
-  get("open-discovery").onclick = () => { message(""); dialog.showModal(); refresh(true); };
+  window.refreshIntakeMemories = refreshMemories;
+  get("edit-intake").onclick = () => {
+    const pending = {};
+    if (dirty) for (const key of fields) {
+      const values = get("discovery-" + key).value.split(/[,，、\n]/).map(s => s.trim()).filter(Boolean);
+      if (JSON.stringify(values) !== JSON.stringify(currentScope().fields[key])) pending[key] = values;
+    }
+    window.openIntake(scope, false, pending);
+  };
+  window.applyIntakeFields = (savedScope, answers) => {
+    if (dialog.open && dirty && savedScope === scope)
+      for (const key of fields) get("discovery-" + key).value = (answers[key] || []).join("，");
+  };
+  function startIfNeeded() {
+    if (dialog.open && currentScope() && !currentScope().intake_confirmed) window.openIntake(scope);
+  }
+  get("open-discovery").onclick = async () => {
+    message(""); dialog.showModal(); await refresh(true); startIfNeeded();
+  };
   get("close-discovery").onclick = () => dialog.close();
   dialog.onclose = () => { dirty = false; editing = false; };
   get("discovery-scope").onchange = () => {
     if (dirty && !confirm("切换范围会放弃尚未保存的设置，继续吗？")) { get("discovery-scope").value = scope; return; }
-    scope = get("discovery-scope").value; dirty = false; editing = false; render();
+    scope = get("discovery-scope").value; dirty = false; editing = false; render(); startIfNeeded();
   };
   get("discovery-form").oninput = () => { dirty = true; };
   get("discovery-form").onsubmit = async event => {
