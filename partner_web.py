@@ -21,6 +21,7 @@ from a2a.helpers import get_message_text, new_text_message
 from google.protobuf.json_format import MessageToDict
 
 import business_plan
+import project_introduction
 import clarifications
 import reception
 import chat_history
@@ -146,12 +147,13 @@ def workspace(config, port):
                 saved = preferences(db, "demo")
         with closing(sqlite3.connect(profile)) as db:
             db.row_factory = sqlite3.Row
-            row = db.execute("""SELECT participant_role, preference, filename, pages FROM profile
+            row = db.execute("""SELECT participant_role, investor_memory.preference, filename, pages FROM profile
                 LEFT JOIN investor_memory ON investor_memory.id = profile.id AND participant_role = 'investor'
-                LEFT JOIN business_plan ON business_plan.id = profile.id AND participant_role = 'founder'
+                LEFT JOIN projects ON active = 1 AND participant_role = 'founder'
                 WHERE profile.id = 1""").fetchone()
+            projects = project_introduction.projects(db) if row and row["participant_role"] == "founder" else []
         return JSONResponse(dict(name=config.name, peer=config.peer_name, sent=sent, inbox=inbox,
-                                 participant_role=row["participant_role"] if row else None,
+                                 participant_role=row["participant_role"] if row else None, projects=projects,
                                  investor_preference=row["preference"] if row else None,
                                  bp=dict(filename=row["filename"], pages=row["pages"]) if row and row["filename"] else None,
                                  conditions="，".join(f"{LABELS[k]}：{saved[k]}" for k in LABELS if k in saved)))
@@ -160,7 +162,17 @@ def workspace(config, port):
 
     async def upload_bp(request):
         async with bp_upload_slot:
-            return await business_plan.upload(request, profile)
+            result = await business_plan.upload(request, profile)
+            if isinstance(result, JSONResponse):
+                return result
+            project_id, revision, bp = result
+            try:
+                await asyncio.to_thread(project_introduction.change, profile, project_id, "generate",
+                                        {"revision": revision})
+            except (ValueError, PermissionError):
+                # 已保存的材料仍可引用。工作台可从当前版本重试生成。
+                pass
+            return JSONResponse(bp, headers={"X-Project-Id": project_id})
 
     async def action(request):
         op = request.path_params["op"]
@@ -194,6 +206,15 @@ def workspace(config, port):
                         ON CONFLICT(id) DO UPDATE SET preference = excluded.preference""", (preference,))
                 return JSONResponse({"investor_preference": preference})
             key = str(UUID(str(payload.get("id", ""))))
+            if op in ("intro-generate", "intro-answer", "intro-confirm"):
+                try:
+                    await asyncio.to_thread(project_introduction.change, profile, key,
+                                            op.removeprefix("intro-"), payload)
+                except PermissionError as exc:
+                    return JSONResponse({"error": str(exc)}, 403)
+                except project_introduction.ProjectChanged as exc:
+                    return JSONResponse({"error": str(exc)}, 409)
+                return JSONResponse({"message": "项目介绍已保存。"})
             if op == "say":
                 msg_id = str(UUID(str(payload.get("qid", ""))))
                 await asyncio.to_thread(chat_history.owner_message, config.data, key, msg_id,

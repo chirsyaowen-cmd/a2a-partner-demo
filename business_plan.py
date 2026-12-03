@@ -5,7 +5,7 @@ import sqlite3
 from contextlib import closing
 from tempfile import TemporaryFile
 from textwrap import wrap
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from starlette.responses import JSONResponse
 
@@ -18,15 +18,24 @@ def initialize(data):
         db.execute("""CREATE TABLE IF NOT EXISTS profile (
             id INTEGER PRIMARY KEY CHECK (id = 1), participant_role TEXT NOT NULL
         )""")
-        db.execute("""CREATE TABLE IF NOT EXISTS business_plan (
-            id INTEGER PRIMARY KEY CHECK (id = 1), version TEXT NOT NULL, filename TEXT NOT NULL,
-            pages INTEGER NOT NULL, passages TEXT NOT NULL
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""CREATE TABLE IF NOT EXISTS projects (
+            project_id TEXT PRIMARY KEY, version TEXT NOT NULL, filename TEXT NOT NULL,
+            pages INTEGER NOT NULL, passages TEXT NOT NULL, active INTEGER NOT NULL,
+            revision INTEGER NOT NULL DEFAULT 1, introduction TEXT NOT NULL DEFAULT '',
+            facts TEXT NOT NULL DEFAULT '[]', question TEXT NOT NULL DEFAULT '',
+            answer TEXT NOT NULL DEFAULT '', preference TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'draft'
         )""")
+        db.execute("CREATE UNIQUE INDEX IF NOT EXISTS active_bp ON projects(active) WHERE active=1")
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='business_plan'").fetchone():
+            db.execute("""INSERT INTO projects(project_id,version,filename,pages,passages,active)
+                          SELECT version,version,filename,pages,passages,1 FROM business_plan""")
+            db.execute("DROP TABLE business_plan")
 
 
 def sources(db):
-    row = db.execute("""SELECT version, passages FROM owner.business_plan JOIN owner.profile USING(id)
-                        WHERE participant_role='founder'""").fetchone()
+    row = db.execute("""SELECT version, passages FROM owner.projects, owner.profile
+                        WHERE active=1 AND participant_role='founder'""").fetchone()
     if not row:
         return []
     return [dict(id=f"bp:{row[0]}:{index}", topic=f"BP 第{page}页", fact=text,
@@ -97,6 +106,27 @@ async def upload(request, profile):
         db.execute("BEGIN IMMEDIATE")
         if not is_founder(db):
             return JSONResponse({"error": "当前身份已更改。"}, 403)
-        db.execute("INSERT OR REPLACE INTO business_plan VALUES (1, ?, ?, ?, ?)",
-                   (str(uuid4()), filename, pages, json.dumps(passages, ensure_ascii=False)))
-    return JSONResponse({"filename": filename, "pages": pages})
+        target = request.query_params.get("project")
+        current = db.execute("SELECT project_id FROM projects WHERE active=1").fetchone()
+        version = str(uuid4())
+        project_id = version
+        if target is None and current:
+            project_id = current[0]
+        elif target is not None and target != "new":
+            try:
+                project_id = str(UUID(target))
+            except ValueError:
+                return JSONResponse({"error": "项目编号无效。"}, 400)
+            row = db.execute("SELECT revision FROM projects WHERE project_id=?", (project_id,)).fetchone()
+            if not row or str(row[0]) != request.query_params.get("revision"):
+                return JSONResponse({"error": "项目已更新，请重新打开后再上传。"}, 409)
+        db.execute("UPDATE projects SET active=0 WHERE active=1")
+        # 同项目更新材料时保留本人回答，介绍须按新版 BP 重新生成并确认。
+        db.execute("""INSERT INTO projects(project_id,version,filename,pages,passages,active)
+                      VALUES(?,?,?,?,?,1) ON CONFLICT(project_id) DO UPDATE SET
+                      version=excluded.version,filename=excluded.filename,pages=excluded.pages,
+                      passages=excluded.passages,active=1,introduction='',facts='[]',status='draft',
+                      question=CASE WHEN answer='' THEN '' ELSE question END,revision=revision+1""",
+                   (project_id, version, filename, pages, json.dumps(passages, ensure_ascii=False)))
+        revision = db.execute("SELECT revision FROM projects WHERE project_id=?", (project_id,)).fetchone()[0]
+    return project_id, revision, {"filename": filename, "pages": pages}

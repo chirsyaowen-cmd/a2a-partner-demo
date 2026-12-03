@@ -71,49 +71,119 @@ function updateRoleButton() {
   const founder = snapshot.participant_role === "founder";
   el("edit-bp").hidden = !founder;
   el("edit-bp").textContent = snapshot.bp ? "我的 BP" : "上传 BP";
-  el("bp-current").textContent = snapshot.bp ? "当前 BP：" + snapshot.bp.filename + "（" + snapshot.bp.pages + " 页）" : "";
   if (!founder && el("bp-dialog").open) el("bp-dialog").close();
   el("edit-preference").hidden = snapshot.participant_role !== "investor";
   if (el("edit-preference").hidden && el("preference-dialog").open) el("preference-dialog").close();
 }
-el("edit-bp").onclick = () => {
+let editingProject = null, savingProject = false;
+
+function showProject(id) {
+  editingProject = snapshot.projects.find(project => project.project_id === id);
+  const project = editingProject;
+  el("bp-project").value = project?.project_id || "new";
   el("bp-form").reset();
   el("bp-notice").textContent = "";
+  el("bp-current").textContent = project ? "更新此项目的 BP：" + project.filename : "";
+  el("intro-panel").hidden = !project;
+  if (!project) return;
+  const hasDraft = Boolean(project.introduction);
+  el("intro-state").textContent = project.status === "confirmed" ? "已确认的项目介绍" : "项目介绍草稿";
+  el("intro-editor").hidden = el("confirm-intro").hidden = el("intro-sources").hidden = !hasDraft;
+  el("generate-intro").hidden = hasDraft;
+  el("intro-text").value = project.introduction;
+  el("edit-intro-answer").hidden = !hasDraft || !project.answer;
+  el("intro-answer").value = project.answer;
+  el("intro-followup").hidden = !hasDraft || !project.question || Boolean(project.answer);
+  el("intro-question").textContent = project.question;
+  const facts = el("intro-facts");
+  facts.replaceChildren();
+  for (const fact of project.facts) {
+    const label = fact.kind === "preference" ? "投资人偏好" : "项目事实";
+    facts.append(node("li", label + " · BP 第" + fact.page + "页：" + fact.quote));
+  }
+  if (project.answer) {
+    if (project.preference) facts.append(node("li", "投资人偏好 · " + project.preference));
+    facts.append(node("li", "创始人回答「" + project.question + "」：" + project.answer));
+  }
+}
+
+function projectOptions(id) {
+  const select = el("bp-project");
+  select.replaceChildren();
+  for (const project of snapshot.projects)
+    select.add(new Option(project.filename + (project.active ? "（当前 BP）" : ""), project.project_id));
+  select.add(new Option("新建项目", "new"));
+  showProject(id);
+}
+
+el("edit-bp").onclick = () => {
+  projectOptions(snapshot.projects.find(project => project.active)?.project_id);
   el("bp-dialog").showModal();
 };
+el("bp-project").onchange = () => showProject(el("bp-project").value);
 el("close-bp").onclick = () => el("bp-dialog").close();
 el("bp-dialog").oncancel = event => {
-  if (el("save-bp").disabled) event.preventDefault();
+  if (savingProject) event.preventDefault();
 };
-el("bp-form").onsubmit = async event => {
+
+async function saveProject(work, message) {
+  if (savingProject) return;
+  savingProject = true;
+  const controls = el("bp-dialog").querySelectorAll("button, input, select, textarea");
+  for (const control of controls) control.disabled = true;
+  el("bp-notice").textContent = message;
+  try {
+    const result = await work();
+    await load();
+    projectOptions(result.id || snapshot.projects.find(project => project.active)?.project_id);
+    el("bp-notice").textContent = editingProject?.introduction ? result.message :
+      "BP 已保存。暂未取得介绍，请检查模型配置后点击「生成介绍草稿」。";
+  } catch (error) {
+    el("bp-notice").textContent = error.message;
+  } finally {
+    savingProject = false;
+    for (const control of controls) control.disabled = false;
+  }
+}
+
+function changeIntro(action, payload) {
+  const {project_id: id, revision} = editingProject;
+  return saveProject(async () => {
+    await post("intro-" + action, {id, revision, ...payload});
+    return {id, message: action === "confirm" ? "已确认，可以在新邀约中使用。" : "草稿已更新。"};
+  }, "正在保存项目介绍…");
+}
+el("generate-intro").onclick = () => changeIntro("generate", {});
+el("edit-intro-answer").onclick = () => {
+  el("edit-intro-answer").hidden = true;
+  el("intro-followup").hidden = false;
+  el("intro-answer").focus();
+};
+el("answer-intro").onclick = () => changeIntro("answer", {
+  answer: el("intro-answer").value, introduction: el("intro-text").value
+});
+el("confirm-intro").onclick = () => changeIntro("confirm", {introduction: el("intro-text").value});
+
+el("bp-form").onsubmit = event => {
   event.preventDefault();
   const file = el("bp-file").files[0];
-  if (!file || el("save-bp").disabled) return;
+  if (!file) return;
   if (file.size > 10 * 1024 * 1024) {
     el("bp-notice").textContent = "PDF 须在 10 MB 以内。";
     return;
   }
-  el("save-bp").disabled = el("bp-file").disabled = el("close-bp").disabled = true;
-  el("bp-notice").textContent = "正在读取 PDF…";
-  try {
-    const response = await fetch("/workspace/bp?" + new URLSearchParams({name: file.name}), {
+  const query = new URLSearchParams({name: file.name, project: editingProject?.project_id || "new"});
+  if (editingProject) query.set("revision", editingProject.revision);
+  saveProject(async () => {
+    const response = await fetch("/workspace/bp?" + query, {
       method: "POST", headers: {"Content-Type":"application/pdf", "X-Workspace-Action":"1"}, body: file
     });
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
       throw Error(error.error || "上传未完成，请重试。");
     }
-    const bp = await response.json();
-    ++sequence;
-    snapshot.bp = bp;
-    updateRoleButton();
-    el("bp-form").reset();
-    el("bp-notice").textContent = "已读取，Agent 可以引用这份 BP。";
-  } catch (error) {
-    el("bp-notice").textContent = error.message;
-  } finally {
-    el("save-bp").disabled = el("bp-file").disabled = el("close-bp").disabled = false;
-  }
+    return {id: response.headers.get("X-Project-Id"), message: "已根据 BP 生成介绍草稿。"};
+  }, "正在读取 PDF 并生成介绍…");
 };
 el("edit-role").onclick = () => {
   const form = el("role-form");
@@ -348,6 +418,14 @@ function render() {
     tools.append(button(draft().mode === "note" ? "回答待答问题" : "单独发言", () => {
       draft().mode = draft().mode === "note" ? null : "note"; render(); el("body").focus();
     }));
+  if (!row && snapshot.participant_role === "founder") {
+    for (const project of snapshot.projects.filter(p => p.status === "confirmed"))
+      tools.append(button("使用项目介绍 · " + project.filename, () => {
+        el("body").value = project.introduction;
+        el("body").oninput();
+        el("body").focus();
+      }));
+  }
   if (!row && snapshot.conditions) tools.append(button("使用已保存条件",()=>{
     el("body").value="你好，我正在找合伙人。我的条件是"+snapshot.conditions+"。愿意聊聊吗？";
     el("body").oninput();
@@ -408,7 +486,7 @@ async function runAction(op,payload, displayText="") {
   return ok;
 }
 async function sync(manual = false) {
-  if (busy || syncInFlight || document.hidden) return;
+  if (busy || savingProject || syncInFlight || document.hidden) return;
   syncInFlight = true;
   try {
     const row = snapshot && active();
