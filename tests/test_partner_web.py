@@ -14,6 +14,46 @@ class TwoWorkspacesTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.enterContext(patch("reception.propose", return_value={"action":"handoff", "text":"已收到邀约。"}))
 
+    async def test_participant_role_is_saved_per_workspace(self):
+        base_a, base_b = "https://a.example", "https://b.example"
+        headers = {"X-Workspace-Action": "1"}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            config_a = Instance("阿远", "小林", base_a, base_b, root / "a", "first-pw")
+            config_b = Instance("小林", "阿远", base_b, base_a, root / "b", "second-pw")
+
+            for port, config, role in ((8766, config_a, "founder"), (8765, config_b, "investor")):
+                app = workspace(config, port)
+                async with app.router.lifespan_context(app), httpx.AsyncClient(
+                    base_url=config.public_url, transport=httpx.ASGITransport(app=app),
+                    auth=("owner", config.password),
+                ) as client:
+                    self.assertIsNone((await client.get("/workspace")).json()["participant_role"])
+                    payload = {"participant_role": role}
+                    self.assertEqual((await client.post("/workspace/role", json=payload)).status_code, 403)
+                    response = await client.post("/workspace/role", headers=headers, json=payload, auth=None)
+                    self.assertEqual(response.status_code, 401)
+                    response = await client.post("/workspace/role", headers=headers, json=payload)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.json(), payload)
+                    invalid = await client.post("/workspace/role", headers=headers, json={"participant_role": "agent"})
+                    self.assertEqual(invalid.status_code, 400)
+                    self.assertEqual((await client.get("/workspace")).json()["participant_role"], role)
+                    card = await client.get("/.well-known/agent-card.json", auth=None)
+                    self.assertNotIn("participant_role", card.json())
+
+            for port, config, role in ((8766, config_a, "founder"), (8765, config_b, "investor")):
+                app = workspace(config, port)
+                async with app.router.lifespan_context(app), httpx.AsyncClient(
+                    base_url=config.public_url, transport=httpx.ASGITransport(app=app),
+                    auth=("owner", config.password), headers=headers,
+                ) as client:
+                    self.assertEqual((await client.get("/workspace")).json()["participant_role"], role)
+                    new_role = "investor" if role == "founder" else "founder"
+                    response = await client.post("/workspace/role", json={"participant_role": new_role})
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual((await client.get("/workspace")).json()["participant_role"], new_role)
+
     async def test_both_people_can_invite_and_decide_on_their_own_site(self):
         base_a, base_b = "https://a.example", "https://b.example"
         headers = {"X-Workspace-Action": "1"}

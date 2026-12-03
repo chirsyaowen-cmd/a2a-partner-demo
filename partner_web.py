@@ -32,6 +32,9 @@ from invitation_demo import STATUS_TEXT, WAITING, candidate_app, deliver, peer_c
 from memory_demo import LABELS, ROOT, preferences
 
 
+PARTICIPANT_ROLES = ("investor", "founder")
+
+
 @dataclass(frozen=True)
 class Instance:
     name: str
@@ -55,6 +58,12 @@ def workspace(config, port):
     app = candidate_app(config.data, port, name=config.name, public_url=config.public_url)
     store = app.state.task_store
     outbox = config.data / "outbox.sqlite"
+    profile = config.data / "profile.sqlite"
+    with closing(sqlite3.connect(profile)) as db, db:
+        db.execute("""CREATE TABLE IF NOT EXISTS profile (
+            id INTEGER PRIMARY KEY CHECK (id = 1), participant_role TEXT NOT NULL
+        )""")
+
     with closing(sqlite3.connect(outbox)) as db, db:
         db.execute("""CREATE TABLE IF NOT EXISTS sent (
             id TEXT PRIMARY KEY, peer_url TEXT NOT NULL, peer_name TEXT NOT NULL,
@@ -134,7 +143,10 @@ def workspace(config, port):
         if pref_path.is_file():
             with closing(sqlite3.connect(pref_path)) as db:
                 saved = preferences(db, "demo")
+        with closing(sqlite3.connect(profile)) as db:
+            row = db.execute("SELECT participant_role FROM profile WHERE id = 1").fetchone()
         return JSONResponse(dict(name=config.name, peer=config.peer_name, sent=sent, inbox=inbox,
+                                 participant_role=row[0] if row else None,
                                  conditions="，".join(f"{LABELS[k]}：{saved[k]}" for k in LABELS if k in saved)))
 
     async def action(request):
@@ -143,6 +155,15 @@ def workspace(config, port):
             payload = await request.json()
             if not isinstance(payload, dict):
                 raise ValueError("请求格式有误。")
+            if op == "role":
+                participant_role = payload.get("participant_role")
+                if participant_role not in PARTICIPANT_ROLES:
+                    raise ValueError("请选择投资人或创业者。")
+                with closing(sqlite3.connect(profile)) as db, db:
+                    db.execute("""INSERT INTO profile (id, participant_role) VALUES (1, ?)
+                        ON CONFLICT(id) DO UPDATE SET participant_role = excluded.participant_role""",
+                        (participant_role,))
+                return JSONResponse({"participant_role": participant_role})
             key = str(UUID(str(payload.get("id", ""))))
             if op == "say":
                 msg_id = str(UUID(str(payload.get("qid", ""))))

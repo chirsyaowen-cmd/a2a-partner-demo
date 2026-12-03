@@ -46,6 +46,21 @@
 
 把示例域名换成实际域名，并在各自的域名根路径配置 HTTPS 反向代理，将请求转发到对应进程，保留 Authorization 头。浏览器用账号 `owner` 和该实例的工作台密码登录。两个后端先读取对方的公开能力卡，再用约定的密钥投递和查回执。每个实例运行一个进程，重启时挂回原数据目录。该方案用于两位固定参与者的演示，OAuth 代发授权留待后续接入。
 
+## 工作台身份接口
+
+每个工作台保存一种当前身份。投资人用 `investor`，创业者用 `founder`。`GET /workspace` 返回 `participant_role`，首次选择前为 `null`。
+
+表单提交时，向 `POST /workspace/role` 发送 `participant_role`。例如，可以用以下命令把阿远设为创业者。
+
+```sh
+curl -X POST http://127.0.0.1:8766/workspace/role \
+  -H 'Content-Type: application/json' \
+  -H 'X-Workspace-Action: 1' \
+  -d '{"participant_role":"founder"}'
+```
+
+启用了工作台密码时，命令需加 `-u owner`，再按提示输入密码。身份保存在该工作台的数据目录中，可以重新选择。
+
 ## 试一次改口
 
 在本目录的 `.env` 填写 `DEEPSEEK_API_KEY=你的密钥`。首次保存或检索会下载约 90 MB 的中文向量模型，之后复用本地缓存。
