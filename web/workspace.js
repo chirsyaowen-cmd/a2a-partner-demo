@@ -58,8 +58,46 @@ async function load() {
   }
   document.title = snapshot.name + " · 合伙人来信";
   el("owner").textContent = snapshot.name + "的工作台";
+  updateRoleButton();
   render();
 }
+function updateRoleButton() {
+  const labels = {investor: "投资人", founder: "创业者"};
+  const label = labels[snapshot.participant_role];
+  const trigger = el("edit-role");
+  trigger.textContent = label || "选择身份";
+  trigger.setAttribute("aria-label", label ? "修改身份，当前为" + label : "选择身份");
+  trigger.disabled = false;
+}
+el("edit-role").onclick = () => {
+  const form = el("role-form");
+  form.reset();
+  if (snapshot.participant_role) form.elements.participant_role.value = snapshot.participant_role;
+  el("role-notice").textContent = "";
+  el("role-dialog").showModal();
+};
+el("cancel-role").onclick = () => el("role-dialog").close();
+el("role-dialog").oncancel = event => {
+  if (el("save-role").disabled) event.preventDefault();
+};
+el("role-form").onsubmit = async event => {
+  event.preventDefault();
+  const role = event.currentTarget.elements.participant_role.value;
+  if (!role || el("save-role").disabled) return;
+  el("role-options").disabled = el("save-role").disabled = el("cancel-role").disabled = true;
+  el("role-notice").textContent = "";
+  try {
+    const result = await post("role", {participant_role: role});
+    ++sequence; // 忽略保存前已经发出的工作台快照。
+    snapshot.participant_role = result.participant_role;
+    updateRoleButton();
+    el("role-dialog").close();
+  } catch {
+    el("role-notice").textContent = "未能确认保存结果，请重试。";
+  } finally {
+    el("role-options").disabled = el("save-role").disabled = el("cancel-role").disabled = false;
+  }
+};
 function renderRooms() {
   const list = el("rooms");
   list.replaceChildren();

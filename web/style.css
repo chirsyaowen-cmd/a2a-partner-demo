@@ -93,7 +93,13 @@ dialog { border:1px solid var(--edge); border-radius:14px; color:var(--ink); wid
 dialog::backdrop { background:#193b3277; }
 dialog label { display:block; margin-top:10px; }
 dialog fieldset { border:1px solid var(--edge); margin:14px 0; }
-dialog input:not([type=checkbox]), dialog select { width:100%; padding:6px; }
+dialog input:not([type=checkbox]):not([type=radio]), dialog select { width:100%; padding:6px; }
+#role-dialog { width:min(360px,92vw); }
+#role-options { border:0; padding:0; margin:0; }
+#role-question { font-size:19px; font-weight:600; }
+#role-options label { cursor:pointer; padding:6px 0; }
+#role-options input { accent-color:var(--forest); }
+#role-notice { color:#a5452d; font-size:13px; }
 dialog .controls { justify-content:flex-end; margin-top:12px; }
 [hidden] { display:none!important; }
 @media(max-width:720px) {
