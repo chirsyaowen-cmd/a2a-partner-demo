@@ -33,6 +33,7 @@ import chat_history
 import discovery
 import discovery_store
 import disclosures
+import customer_evidence
 import knowledge
 import model_usage
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -322,9 +323,11 @@ def workspace(config, port):
             else:
                 answer = await asyncio.to_thread(clarifications.founder_screening_answer, config.data,
                                                  invite, scope, body, question)
-                if answer == disclosures.CONSENT_ACTION:
+                if answer and (answer == disclosures.CONSENT_ACTION or
+                        await asyncio.to_thread(disclosures.cleared_reply, config.data, question, answer) != answer):
                     with clarifications.database(config.data) as db:
-                        disclosures.request(db, "screening", invite, task.id, question)
+                        disclosures.request(db, "screening", invite, task.id, question,
+                                            proposed_reply=None if answer == disclosures.CONSENT_ACTION else answer)
                     return task
             if answer:
                 qid = str(uuid5(UUID(task.id), "screening:opening"))
@@ -427,7 +430,7 @@ def workspace(config, port):
                         raise ValueError("项目摘要含客户名称。请移除后再初筛，需要时可单独确认补充答复。")
                     context_id = str(UUID(str(payload.get("id", ""))))
                     async with peer_client(url, config.token, skill=screening.SKILL) as (_, client):
-                        return JSONResponse(await screening.screen_project(client, request_brief, context_id))
+                        return JSONResponse(await screening.screen_project(client, request_brief, context_id, config.data))
                 if op == "investor-directory":
                     matches = [dict(id=p["id"], name=p["name"], preference=p["preference"], reasons=[],
                                     reachable=p["id"] in config.investor_endpoints) for p in investor_search.PROFILES]
@@ -437,6 +440,9 @@ def workspace(config, port):
                     await asyncio.gather(*(discover(person) for person in matches))
                     return JSONResponse({"matches": matches})
             key = str(UUID(str(payload.get("id", ""))))
+            if op == "disclosure-draft":
+                result = await asyncio.to_thread(customer_evidence.prepare, config.data, outbox, key, payload)
+                return JSONResponse(result)
             if op in ("pilot-sharing", "disclosure-decision"):
                 delivery = None
                 with clarifications.database(config.data) as db:
@@ -598,7 +604,7 @@ def workspace(config, port):
                 for turn in turns:
                     db.execute("""INSERT INTO sent_turns(invite,id,body,kind,text) VALUES(?,?,?,?,?)
                         ON CONFLICT(invite,id) DO UPDATE SET kind=excluded.kind, text=excluded.text
-                        WHERE sent_turns.kind IN ('unconfirmed','unavailable')""",
+                        WHERE sent_turns.kind IN ('unconfirmed','unavailable','approval')""",
                         (key,turn["id"],turn["body"],turn["kind"],turn["text"]))
                 for q in questions:
                     # 迟到的待答回执不能覆盖已经收到的本人原话。

@@ -110,7 +110,8 @@ def receive(data, task, turn_id, body, name, reply_to=None, *, funding=False, sp
         if speaker == "sender_agent" and not mandate:
             raise ValueError("本次邀约已停止自动初筛。")
         if not mandate:
-            policy, _ = disclosures.invite_policy(db, task, body)
+            founder = disclosures.is_founder(db)
+            policy, policy_text = disclosures.invite_policy(db, task, body)
             candidates = [] if policy else qa.eligible(db, task, qa.today())
     if mandate:
         screen_turn(data, task, turn_id, body, history, mandate)
@@ -121,6 +122,11 @@ def receive(data, task, turn_id, body, name, reply_to=None, *, funding=False, sp
     proposal = {} if policy else propose(name, body, context, candidates)
     kind = proposal.get("action")
     text = proposal.get("text")
+    fallback = None
+    proposed = policy_text if policy == "quote" else None
+    if kind in ("ask", "handoff") and isinstance(text, str) and 0 < len(text.strip()) <= 2000:
+        proposed = text.strip()
+        text = proposed
     if kind == "quote":
         source = next((item for item in candidates if item["id"] == proposal.get("id")), None)
         try:
@@ -131,35 +137,44 @@ def receive(data, task, turn_id, body, name, reply_to=None, *, funding=False, sp
             checked = None
         if checked is None or response_quality.answer_status(checked) != "answered":
             kind, text = "handoff", f"现有资料还不能回答这个问题，我已转给{name}。"
+            fallback = text
+        else:
+            proposed = qa.quote(source)
+    cleared = fallback or disclosures.cleared_reply(data, body, proposed)
     with qa.database(data) as db:
         db.execute("BEGIN IMMEDIATE")
         state = db.execute("SELECT json_extract(status,'$.state') FROM tasks WHERE id=?", (task,)).fetchone()
         if not state or state[0] != "TASK_STATE_INPUT_REQUIRED":
             return
+        if disclosures.is_founder(db) != founder:
+            raise ValueError("工作台身份已变化，请重新处理本次回复。")
         valid = qa.eligible(db, task, qa.today())
         final_policy, safe_reply = disclosures.invite_policy(db, task, body, needs_consent=kind == disclosures.CONSENT_ACTION)
         if final_policy == "approval":
             disclosures.request(db, "turn", task, turn_id, body)
-            kind, text = "handoff", safe_reply
+            save_turn(db, task, turn_id, body, "handoff", safe_reply)
+            return
         elif final_policy in ("quote", "handoff"):
             kind, text = final_policy, safe_reply
+            if kind == "handoff":
+                cleared = text
         elif kind == "quote":
             match = next((m for m in valid if m["id"] == proposal.get("id")), None)
             if match:
                 text = qa.quote(match)
             else:
                 kind, text = "handoff", f"这个得问问{name}，我已把消息留给本人。"
-        elif kind in ("ask","handoff") and isinstance(text, str) and text.strip():
-            project = qa.projects.for_task(db, task)
-            safe = True
-            if disclosures.is_founder(db):
-                names = disclosures.private_names(db, project["id"] if project else None)
-                safe = disclosures.safe_source("", text, names)
+                cleared = text
+        elif kind in ("ask","handoff") and isinstance(text, str) and 0 < len(text.strip()) <= 2000:
             too_many_questions = kind == "ask" and sum(r["kind"] == "ask" for r in history) >= 2
-            if not safe or valid != candidates or too_many_questions:
+            if valid != candidates or too_many_questions:
                 kind, text = "handoff", f"我已把你说的内容留给{name}，接下来等本人答复。"
+                cleared = text
         elif kind == disclosures.CONSENT_ACTION:
             kind, text = "handoff", f"这个问题已转给{name}本人确认。"
         else:
             kind, text = "unavailable", "消息已送达，暂未取得模型回复。"
+        if kind != "unavailable" and founder and text != cleared:
+            disclosures.request(db, "turn", task, turn_id, body, proposed_reply=text, proposed_kind=kind)
+            kind, text = "approval", disclosures.WAITING
         save_turn(db, task, turn_id, body, kind, text)

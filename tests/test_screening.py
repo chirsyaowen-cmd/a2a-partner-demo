@@ -51,6 +51,7 @@ class InvitationScreeningTest(unittest.IsolatedAsyncioTestCase):
         return response.json()
 
     async def test_project_agent_answers_and_private_review_survives_replay(self):
+        self.enterContext(patch("clarifications.model_json", return_value={"scope":"general"}))
         project_id, other = str(uuid4()), str(uuid4())
         with knowledge.connection(self.configs[0].data,write=True) as db:
             for project, content, active in ((project_id,self.paid,0),(other,"其他项目的客户名单",1)):
@@ -102,7 +103,7 @@ class InvitationScreeningTest(unittest.IsolatedAsyncioTestCase):
         await self.post(self.a, "send", id=invite, body=self.body, project_id=project)
         await self.post(self.a, "refresh", id=invite)
         card, = (await self.a.get("/workspace")).json()["disclosure_cards"]
-        self.assertEqual((card["preview"], card["peer"]), ("甲公司正在参与试点。", self.configs[1].public_url))
+        self.assertEqual((card["preview"], card["peer"]), ("甲公司正在参与试点（BP 第 1 页）。", self.configs[1].public_url))
         self.assertNotIn("甲公司", (await self.b.get("/workspace")).text)
         agreement = dict(id=card["id"], project_id=project, decision="approve", text="甲公司正在试点。")
         await self.post(self.a, "disclosure-decision", **agreement)
@@ -112,6 +113,72 @@ class InvitationScreeningTest(unittest.IsolatedAsyncioTestCase):
         messages = (await self.b.get("/workspace")).json()["inbox"][0]["messages"]
         self.assertEqual([m["text"] for m in messages if m["speaker"] == "sender_agent"], [agreement["text"]])
         self.assertEqual(knowledge.facts(self.configs[0].data, "project:"+project), [])
+
+    async def test_screening_holds_the_exact_outgoing_reply_when_classification_is_unavailable(self):
+        original = "甲厂已支付首期试点费（BP 第 6 页）。"
+        question = "最近进展怎么样？"
+        self.model.side_effect = [dict(status="ask",text=question), dict(status="unknown",text="已收到答复。")]
+        invite = str(uuid4())
+        with patch("clarifications.founder_screening_answer", return_value=original), \
+             patch("clarifications.model_json", return_value={}):
+            await self.post(self.a, "send", id=invite, body=self.body)
+            await self.post(self.a, "refresh", id=invite)
+        card, = (await self.a.get("/workspace")).json()["disclosure_cards"]
+        self.assertEqual(card["proposed_reply"], original)
+        self.assertNotIn("甲厂", (await self.b.get("/workspace")).text)
+        decision = dict(id=card["id"], project_id=None, decision="approve", text=original)
+        await self.post(self.a, "disclosure-decision", **decision)
+        await self.post(self.a, "disclosure-decision", **decision)
+        messages = (await self.b.get("/workspace")).json()["inbox"][0]["messages"]
+        self.assertEqual([m["text"] for m in messages if m["speaker"] == "sender_agent"], [original])
+
+    async def test_customer_reply_cites_each_source_and_only_sends_the_approved_draft(self):
+        project, other = str(uuid4()), str(uuid4())
+        statement = "甲厂、乙厂、丙厂都已付费。"
+        paid = "甲厂已支付首期试点费用。"
+        pilot = "乙厂已启动试点。"
+        with knowledge.connection(self.configs[0].data, write=True) as db:
+            for key, pages, answer in ((project, [[6, paid], [8, pilot]], statement),
+                                       (other, [[1, "丙厂已支付货款。"]], "别的项目原话")):
+                db.execute("""INSERT INTO projects(project_id,version,filename,pages,passages,active,answer,status)
+                              VALUES(?,?,'BP.pdf',8,?,?,?,'confirmed')""",
+                           (key, str(uuid4()), json.dumps(pages), int(key == other), answer))
+        question = "请逐家说明客户是否付费。"
+        self.model.side_effect = [dict(status="ask", text=question), dict(status="unknown", text="已收到逐家答复。")]
+        invite = str(uuid4())
+        await self.post(self.a, "send", id=invite, body=self.body, project_id=project)
+        card, = (await self.a.get("/workspace")).json()["disclosure_cards"]
+        target = dict(id=card["id"], project_id=project)
+        customers = [
+            dict(name="甲厂", bp=dict(page=6, quote=paid, summary="甲厂已付首期试点费")),
+            dict(name="乙厂", bp=dict(page=8, quote=pilot, summary="乙厂已启动试点"),
+                 founder=dict(quote=statement, summary="乙厂已付费")),
+            dict(name="丙厂", founder=dict(quote=statement, summary="丙厂已付费")),
+        ]
+        def generate(instructions, context, **options):
+            self.assertEqual(context["BP逐页原文"], {6: paid, 8: pilot})
+            self.assertIn(statement, context["创始人原话"])
+            self.assertNotIn("别的项目原话", context["创始人原话"])
+            if "逐家依据" in context:
+                return {"findings":{"甲厂":"single", "乙厂":"partial", "丙厂":"single"}, "reason":""}
+            return {"customers":customers}
+        with patch("clarifications.model_json", side_effect=generate):
+            preview = await self.post(self.a, "disclosure-draft", **target)
+            self.assertEqual(preview["text"], "甲厂已付首期试点费（BP 第 6 页）。\n"
+                "乙厂已启动试点（BP 第 8 页）。乙厂已付费（仅创始人自述，BP 未佐证）。\n丙厂已付费（仅创始人自述，BP 未佐证）。")
+            self.assertNotIn("甲厂", (await self.b.get("/workspace")).text)
+            with knowledge.connection(self.configs[0].data, write=True) as db:
+                db.execute("UPDATE projects SET version=? WHERE project_id=?", (str(uuid4()), project))
+            decision = dict(target, **preview, decision="approve")
+            stale = await self.a.post("/workspace/disclosure-decision", json=decision)
+            self.assertEqual(stale.status_code, 400)
+            self.assertNotIn("甲厂", (await self.b.get("/workspace")).text)
+            preview = await self.post(self.a, "disclosure-draft", **target)
+            decision.update(preview)
+        await self.post(self.a, "disclosure-decision", **decision)
+        await self.post(self.a, "disclosure-decision", **decision)
+        messages = (await self.b.get("/workspace")).json()["inbox"][0]["messages"]
+        self.assertEqual([m["text"] for m in messages if m["speaker"] == "sender_agent"], [preview["text"]])
 
     async def test_handoff_reassesses_owner_answers_and_recovers_model_failure(self):
         for answer,status in (("只有免费试用，暂时没有收入。","mismatch"),("我还不清楚。","unknown")):
@@ -235,13 +302,20 @@ class ScreeningTest(unittest.IsolatedAsyncioTestCase):
             changed = dict(pref, previous=mandate, preference="有意向书也可以", previous_enabled=True)
             await b.post("/workspace/confirm-investor-preference", json=changed)
             with patch("screening.model_json", side_effect=[question, {"quote": "有意向书。"},
-                       {"status": "fit", "text": "意向书符合委托。"}]) as model:
+                       {"status": "fit", "text": "意向书符合委托。"}]) as model, \
+                 patch("clarifications.model_json", return_value={"scope":"general"}):
                 result = await a.post("/workspace/screen", json=dict(first, id=str(uuid4())))
                 self.assertEqual(result.json()["quote"], "有意向书。")
                 self.assertEqual(result.json()["status"], "fit")
                 last = model.call_args.args[1]
                 self.assertEqual(last["投资偏好"], changed["preference"])
                 self.assertEqual(last["项目与对话"]["answer"], "有意向书。")
+            scoped = dict(first, id=str(uuid4()), summary="星河刚刚续约。")
+            with patch("screening.model_json", side_effect=[question, {"quote":scoped["summary"]}]) as model, \
+                 patch("clarifications.model_json", return_value={"scope":"customer"}):
+                result = await a.post("/workspace/screen", json=scoped)
+                self.assertEqual(result.json(), dict(question, proposed_reply=scoped["summary"]))
+                self.assertEqual(model.call_count, 2)
             self.assertFalse((await a.get("/workspace")).json()["sent"])
             self.assertFalse((await b.get("/workspace")).json()["inbox"])
             await b.post("/workspace/confirm-investor-preference",

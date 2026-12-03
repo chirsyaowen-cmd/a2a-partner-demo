@@ -13,6 +13,13 @@ MAX_FILE = 10 * 1024 * 1024
 MAX_TEXT = 32000
 
 
+def page_texts(passages):
+    pages = {}
+    for number, passage in passages:
+        pages.setdefault(number, []).append(passage)
+    return {number: " ".join(parts) for number, parts in pages.items()}
+
+
 def initialize(data):
     with closing(sqlite3.connect(data / "profile.sqlite")) as db, db:
         db.execute("""CREATE TABLE IF NOT EXISTS profile (

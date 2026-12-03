@@ -27,7 +27,10 @@ function allRooms() {
     title:room.project ? room.project + " · 人选推荐" : "人选推荐",
     body:room.messages.at(-1).text, messages:room.messages
   }));
-  const cards = snapshot.disclosure_cards || [];
+  const cards = (snapshot.disclosure_cards || []).map(card => {
+    const project = snapshot.projects.find(p => p.project_id === card.project_id);
+    return {...card, draftKey:JSON.stringify([card.id, card.project_id, project?.revision, project?.pilot_sharing.version])};
+  });
   const pending = cards.filter(card => !card.decision).length;
   const approvals = cards.length ? [{side:"agent", key:"agent/disclosures", person:"我的 Agent",
     title:"客户名授权", body:pending ? pending + " 条待你决定" : "已处理的授权",
@@ -221,7 +224,9 @@ function screeningPanel(panel, person, introduction) {
       if (result.status === "ask") {
         question = result.text;
         history.append(node("p", person.name + "的 Agent：" + question));
-        status.textContent = "已分享的摘要没有明确答案，你可以补充后发送。";
+        answer.value = result.proposed_reply || "";
+        status.textContent = result.proposed_reply ? "请确认这段原话能否发给" + person.name + "。" :
+          "已分享的摘要没有明确答案，你可以补充后发送。";
         supplement.hidden = false;
         answer.readOnly = false;
         send.textContent = "确认发送补充答复";
@@ -548,7 +553,7 @@ function legacyEvents(room) {
   const add = (speaker,text,event) => events.push({speaker,text,event});
   for (const t of room.reception || []) {
     if (t.id !== "opening") add("sender",t.body,"turn:"+t.id+":input");
-    add(["ask","quote","handoff"].includes(t.kind) ? "agent" : "system",
+    add(["ask","quote","handoff","approval"].includes(t.kind) ? "agent" : "system",
       t.text || "正在确认送达…","turn:"+t.id+":reply");
   }
   for (const q of room.questions || []) {
@@ -589,39 +594,79 @@ function drawApproval(feed, card) {
   } else {
     const label = node("label", "仅发给" + card.peer + "的本次回复");
     const reply = node("textarea");
-    const draftKey = JSON.stringify([card.id, card.project_id]);
+    const draftKey = card.draftKey;
+    let draft = approvalDrafts.get(draftKey);
+    const firstOpen = !draft;
+    if (firstOpen) {
+      draft = {text:card.proposed_reply || "", statement:"", checkedStatement:"", version:null, checking:false, sending:false, status:""};
+      approvalDrafts.set(draftKey, draft);
+    }
     reply.maxLength = 2000;
-    reply.value = approvalDrafts.get(draftKey) ?? card.preview;
+    reply.value = draft.text;
     reply.placeholder = "请填写这次允许发送的原话";
     label.append(reply);
     const status = node("p");
     status.setAttribute("role","status");
     const actions = node("div", "", "controls");
+    const extra = node("details");
+    const statementLabel = node("label", "创始人原话");
+    const statement = node("textarea");
+    statement.maxLength = 2000;
+    statement.value = draft.statement;
+    statement.oninput = () => { draft.statement = statement.value; update(); };
+    statementLabel.append(statement);
+    extra.append(node("summary", "补充客户情况"), statementLabel);
+    async function check() {
+      if (draft.checking || draft.sending) return;
+      draft.checking = true;
+      draft.status = "正在逐家核对客户和 BP 页码…";
+      update();
+      try {
+        const result = await post("disclosure-draft", {id:card.id, project_id:card.project_id, statement:draft.statement});
+        draft.text = result.text;
+        draft.version = result.evidence_version;
+        draft.checkedStatement = draft.statement;
+        draft.status = result.text ? "" : "没有找到能回答这次提问的客户资料，可补充原话后再核对。";
+      } catch (error) {
+        draft.status = error.message;
+      } finally {
+        draft.checking = false;
+        feedSignature = "";
+        render();
+      }
+    }
     async function decide(decision) {
       if (approve.disabled && decision === "approve") return;
-      approve.disabled = decline.disabled = reply.disabled = true;
+      draft.sending = true;
+      update();
       try {
-        await post("disclosure-decision", {id:card.id, project_id:card.project_id, decision, text:reply.value.trim()});
+        await post("disclosure-decision", {id:card.id, project_id:card.project_id, decision,
+          text:draft.text, evidence_version:draft.version});
         approvalDrafts.delete(draftKey);
         await load();
       } catch (error) {
-        status.textContent = error.message;
-        decline.disabled = reply.disabled = false;
-        approve.disabled = !reply.value.trim();
+        draft.sending = false;
+        draft.status = error.message;
+        feedSignature = "";
+        render();
       }
     }
     const approve = button("同意并发送", () => decide("approve"), "solid");
     const decline = button("暂不透露", () => decide("decline"), "action");
-    approve.disabled = !reply.value.trim();
-    reply.oninput = () => { approvalDrafts.set(draftKey,reply.value); approve.disabled = !reply.value.trim(); };
-    box.append(label);
-    if (card.names.length > 1) {
-      for (const name of card.names) box.append(button(name, () => {
-        reply.value = name + "正在参与试点。"; reply.oninput();
-      }));
+    const recheck = button("重新核对", check);
+    function update() {
+      status.textContent = draft.status;
+      const locked = draft.checking || draft.sending;
+      recheck.disabled = reply.disabled = statement.disabled = locked;
+      decline.disabled = draft.sending;
+      approve.disabled = locked || !draft.text.trim() || draft.statement !== draft.checkedStatement;
     }
-    actions.append(approve,decline);
+    reply.oninput = () => { draft.text = reply.value; update(); };
+    box.append(label,extra);
+    actions.append(approve,decline,recheck);
     box.append(actions,status);
+    update();
+    if (firstOpen && !card.proposed_reply) check();
   }
   feed.append(box);
 }

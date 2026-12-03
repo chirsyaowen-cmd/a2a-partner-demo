@@ -30,7 +30,8 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
         self.recipient = root / "b"
         self.day = date(2026, 12, 2)
         self.stack.enter_context(patch.object(qa, "today", side_effect=lambda: self.day))
-        self.stack.enter_context(patch.object(qa, "model_json", return_value={}))
+        self.stack.enter_context(patch.object(qa, "model_json", side_effect=lambda prompt, data, **kw:
+            {"scope":"general"} if "待发原话" in data else {}))
         self.stack.enter_context(patch("response_quality.inspect", side_effect=inspect_accepted))
         apps = {}
         for name, other, path in (("a","b",root/"a"), ("b","a",self.recipient), ("c","b",root/"c")):
@@ -143,7 +144,7 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
         await self.post("a","ask",**question)
         owner = (await self.client.get("https://b/workspace")).json()
         card, = owner["disclosure_cards"]
-        self.assertEqual((card["peer"],card["preview"]),("a","甲公司正在参与试点。"))
+        self.assertEqual((card["peer"],card["preview"]),("a","甲公司正在参与试点（BP 第 1 页）。"))
         self.assertNotIn("甲公司",(await self.client.get("https://a/workspace")).text)
         self.assertEqual((await self.client.post("https://b/workspace/answer",
             json=dict(id=task,qid=qid,answer="甲公司"))).status_code,400)
@@ -222,6 +223,54 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["questions"][-1]["answer"], expected)
         self.assertEqual([m["text"] for m in row["messages"] if m["event"].startswith("disclosure:")], [expected])
 
+    async def test_outgoing_customer_quote_is_approved_for_one_recipient_only(self):
+        await self.post("b", "role", participant_role="founder")
+        first, task = await self.invite()
+        second, other_task = await self.invite("c")
+        project = (await self.post("b","assign-project",id=task,name="质检"))["project"]["id"]
+        await self.post("b","assign-project",id=other_task,project_id=project)
+        await self.post("b","pilot-sharing",id=project,version="",pilot_count=1,industry="制造业",customer_names="甲厂")
+        original = "甲厂已支付首期试点费（BP 第 6 页）。"
+        knowledge.remember(self.recipient, "project:"+project, "payment", "近况", original, shared=True)
+        with patch.object(qa, "choose_memory", side_effect=lambda q, items: next(i["id"] for i in items if i["fact"] == original)):
+            for sender, key in (("a",first), ("c",second)):
+                question = dict(id=key,qid=str(uuid4()),question="最近进展怎么样？")
+                await self.post(sender,"ask",**question)
+                await self.post(sender,"ask",**question)
+                self.assertNotIn("甲厂",(await self.client.get(f"https://{sender}/workspace")).text)
+        cards = (await self.client.get("https://b/workspace")).json()["disclosure_cards"]
+        self.assertEqual(len(cards), 2)
+        self.assertEqual({(card["peer"],card["proposed_reply"]) for card in cards}, {("a",original),("c",original)})
+        approved = "甲厂已支付首期试点费。"
+        for card in cards:
+            decision = dict(id=card["id"], project_id=project, decision="approve", text=approved)
+            if card["peer"] == "c":
+                decision["decision"] = "decline"
+            await self.post("b","disclosure-decision",**decision)
+            await self.post("b","disclosure-decision",**decision)
+        for sender, key in (("a",first), ("c",second)):
+            await self.post(sender, "refresh", id=key)
+            sent = (await self.client.get(f"https://{sender}/workspace")).json()["sent"][0]
+            self.assertNotIn(original, str(sent))
+            self.assertEqual(sent["questions"][-1]["answer"], approved if sender == "a" else "客户名称暂不方便分享。")
+
+    async def test_reception_holds_unlisted_customer_then_resumes_the_approved_question(self):
+        await self.post("b","role",participant_role="founder")
+        text = "星河已经续约，你想看试点数据吗？"
+        with patch("reception.propose",return_value={"action":"ask","text":text}), \
+             patch.object(qa,"model_json",return_value={"scope":"customer"}) as classify:
+            key = str(uuid4())
+            await self.post("a","send",id=key,body="最近进展怎么样？")
+            self.assertEqual(classify.call_args.args[1]["待发原话"], text)
+        self.assertNotIn("星河",(await self.client.get("https://a/workspace")).text)
+        card, = (await self.client.get("https://b/workspace")).json()["disclosure_cards"]
+        self.assertEqual((card["peer"], card["preview"]), ("a", text))
+        await self.post("b","disclosure-decision",id=card["id"],project_id=None,decision="approve",text=text)
+        await self.post("a","refresh",id=key)
+        sent = (await self.client.get("https://a/workspace")).json()["sent"][0]
+        self.assertEqual((sent["reception"][0]["kind"], sent["reception"][0]["text"]), ("ask",text))
+        self.assertEqual([m["text"] for m in sent["messages"] if "星河" in m["text"]], [text])
+
     async def test_indirect_question_and_withdrawn_aggregate(self):
         await self.post("b","role",participant_role="founder")
         invite, task = await self.invite()
@@ -234,7 +283,7 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([q["author"] for q in questions],["handoff","approval"])
         self.assertTrue(all(q["answer"] is None for q in questions))
         card, = (await self.client.get("https://b/workspace")).json()["disclosure_cards"]
-        self.assertEqual(card["preview"],"甲公司正在参与试点。")
+        self.assertEqual(card["preview"],"甲公司正在参与试点（创始人自述）。")
 
     async def test_opening_unknown_customer_and_stale_project(self):
         await self.post("b","role",participant_role="founder")
