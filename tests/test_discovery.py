@@ -1,3 +1,4 @@
+from quality_fixtures import accepted
 import sqlite3
 import tempfile
 import unittest
@@ -91,7 +92,8 @@ class DiscoveryTest(unittest.IsolatedAsyncioTestCase):
         payload = dict(kind="question", request_id=first, target_card_id=target,
                        question="能安排客户试点吗？", topic="客户试点",
                        sender_card=dict(founder._card(founder._setting(alpha), public=True), revision=1))
-        with patch.object(model_usage, "ask", return_value={"id": None}) as model:
+        with patch.object(model_usage, "ask", side_effect=lambda data,purpose,instructions,payload,**kw:
+            accepted(payload["问题"],payload["本人原话"]) if purpose=="response-quality" else {"id":None}) as model:
             self.assertEqual((await investor.receive(payload))["status"], "waiting_owner")
             self.assertEqual((await investor.receive(payload))["status"], "waiting_owner")
             self.assertEqual(model.call_count, 1)

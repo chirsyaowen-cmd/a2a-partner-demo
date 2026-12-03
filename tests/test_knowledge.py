@@ -1,3 +1,4 @@
+from quality_fixtures import accepted
 import json
 import tempfile
 import unittest
@@ -69,9 +70,10 @@ class KnowledgeTest(unittest.TestCase):
     def test_pending_retry_keeps_original_and_idles_after_success(self):
         scope = self.scopes[0]
         original = knowledge.capture(self.data,scope,"chat:1","这次只找种子轮")
-        with patch("model_usage.ask",side_effect=[{},{"topic":"投资轮次"}]) as ask:
+        with patch("model_usage.ask",side_effect=[{},accepted("", "这次只找种子轮")]) as ask:
             self.assertEqual(knowledge.process_pending(self.data),0)
-            self.assertEqual(knowledge.facts(self.data,scope)[0]["text"],original["text"])
+            self.assertEqual(knowledge.facts(self.data,scope),[])
+            self.assertEqual(knowledge.all_memories(self.data)[0]["text"],original["text"])
             self.assertEqual(knowledge.process_pending(self.data),0)
             with knowledge.connection(self.data,write=True) as db:
                 db.execute("UPDATE knowledge_pending SET due=0")
@@ -139,9 +141,9 @@ class KnowledgeTest(unittest.TestCase):
                     db.execute("UPDATE knowledge_pending SET due=0")
                 self.assertEqual(knowledge.process_pending(self.data),0)
             self.assertEqual(ask.call_count,4)
-            self.assertEqual(knowledge.facts(self.data,scope)[0]["text"],"目前只投早期")
+            self.assertEqual(knowledge.facts(self.data,scope),[])
             knowledge.revise(self.data,saved["id"],1,text="目前只投成长期")
-            ask.return_value = {"topic":"轮次"}
+            ask.return_value = accepted("", "目前只投成长期", "轮次")
             self.assertEqual(knowledge.process_pending(self.data),1)
             self.assertEqual(ask.call_count,5)
 

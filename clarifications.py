@@ -2,9 +2,11 @@
 import business_plan
 import chat_history
 import model_usage
+import response_quality
 import knowledge
 import projects
 import calendar
+import hashlib
 import json
 import logging
 import os
@@ -50,6 +52,10 @@ def initialize(data):
             answer TEXT, author TEXT NOT NULL DEFAULT 'handoff', consent TEXT,
             PRIMARY KEY(task,id)
         )""")
+        columns = {row[1] for row in db.execute("PRAGMA table_info(questions)")}
+        for column, declaration in (("assessment", "TEXT"), ("followup", "TEXT"), ("followup_count", "INTEGER NOT NULL DEFAULT 0")):
+            if column not in columns:
+                db.execute(f"ALTER TABLE questions ADD COLUMN {column} {declaration}")
         legacy = any(row["name"] == "project" for row in db.execute("PRAGMA table_info(answer_memory)"))
         if legacy:
             db.execute("ALTER TABLE answer_memory RENAME TO old_answer_memory")
@@ -90,6 +96,8 @@ def thread(data, task, *, owner_view=False):
         items = []
         for row in db.execute("SELECT * FROM questions WHERE task=? ORDER BY rowid", (task,)):
             item = {key: row[key] for key in ("id", "question", "answer", "author")}
+            if owner_view and row["followup"] and row["author"] == "handoff":
+                item["question"] = row["followup"]
             if owner_view and row["consent"]:
                 consent = json.loads(row["consent"])
                 item["memory"] = {key: consent.get(key) for key in ("scope", "project_id", "fact", "expires_on")}
@@ -171,7 +179,7 @@ def draft_memory(question, answer):
 def eligible(db, task, day):
     scope = knowledge.scope_of(db,task)
     records = db.execute("""SELECT k.* FROM knowledge_current k WHERE
-        (k.scope IN (?, ?, 'general')) AND NOT k.retracted AND (k.expires_on IS NULL OR k.expires_on>?)
+        (k.scope IN (?, ?, 'general')) AND NOT k.retracted AND k.qualification='accepted' AND (k.expires_on IS NULL OR k.expires_on>?)
         AND (k.shared OR EXISTS (SELECT 1 FROM invitation_fact_grants g
             WHERE g.fact_id=k.id AND g.revision=k.revision AND g.task IN ('',?)))
         ORDER BY (k.scope LIKE 'project:%') DESC, (k.scope='general'),k.topic,k.id""", (scope,"invitation:"+task,day.isoformat(),task))
@@ -215,6 +223,14 @@ def record_question(data, task, question_id, question):
             raise ValueError("只可在待决定的邀约下发起新问题。")
         candidates = eligible(db, task, today())
     selected = choose_memory(question, candidates)
+    source = next((item for item in candidates if item["id"] == selected), None)
+    if source:
+        try:
+            checked = response_quality.inspect(data, knowledge.task_scope(data,task), question, source["fact"], daily_budget=None)
+            if response_quality.answer_status(checked) != "answered":
+                selected = None
+        except (ValueError, model_usage.BudgetExceeded):
+            selected = None
     with database(data) as db:
         db.execute("BEGIN IMMEDIATE")
         # 模型返回前可能跨过午夜，或本人刚刚改写记忆。再次核对有效记录的唯一版本 ID。
@@ -237,42 +253,53 @@ def save_answer(data, task, question_id, answer, memory=None):
     answer = clean(answer)
     consent = json.dumps(memory, ensure_ascii=False, sort_keys=True) if memory is not None else None
     with database(data) as db:
-        db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT * FROM questions WHERE task=? AND id=?", (task,question_id)).fetchone()
         if not row:
             raise ValueError("本机收件箱里没有这个问题。")
-        if row["author"] != "handoff":
-            if row["author"] == "owner" and row["answer"] == answer and row["consent"] == consent:
-                event = "answer:" + task + ":" + question_id
-                saved = db.execute("""SELECT k.* FROM knowledge_events e JOIN knowledge_current k
-                    ON e.fact_id=k.id WHERE e.event_id=?""", (event,)).fetchone()
-                return knowledge.public_fact(saved) if saved else None
+        scope = knowledge.scope_of(db, task)
+        original_scope = scope
+        previous = row["answer"]
+        if previous == answer and row["assessment"]:
+            result = json.loads(row["assessment"])
+            return {"notice": response_quality.notice(result,response_quality.answer_status(result))}
+        if row["author"] in ("owner", "agent"):
             raise ValueError("这个问题已经有答复了。")
-        if memory is not None:
-            if not isinstance(memory, dict) or memory.get("scope") not in ("general","project"):
-                raise ValueError("请确认这条记忆适用的范围。")
-            start = today()
-            topic, fact = clean(memory.get("topic"),200), clean(memory.get("fact"))
-            project_only, bound = explicit_limits(row["question"] + "。" + answer, start)
-            if project_only and memory["scope"] != "project":
-                raise ValueError("原话限定了本项目，请选择仅本项目。")
-            expiry = date.fromisoformat(memory["expires_on"]) if memory.get("expires_on") else None
-            if not expiry and memory.get("no_expiry") is not True:
-                raise ValueError("请选择失效日期，或明确选择长期有效。")
-            if (expiry and expiry <= start) or (bound and (not expiry or expiry > bound)):
-                raise ValueError("失效日期应晚于今天，并在本人答复限定的期限内。")
-        scope = knowledge.scope_of(db,task)
-        if memory:
-            if memory["scope"] == "general":
-                scope = "general"
-            elif not scope.startswith("project:") or memory.get("project_id") != scope.removeprefix("project:"):
-                raise ValueError("请重新确认这封邀约的所属项目后再保存。")
-        saved = knowledge.write_fact(db,scope,"answer:" + task + ":" + question_id,
-            row["question"],fact if memory else answer,topic=topic if memory else None,
-            shared=False,expires_on=expiry.isoformat() if memory and expiry else None)
-        db.execute("INSERT OR IGNORE INTO invitation_fact_grants VALUES(?,?,?)",
-                   (saved["id"],saved["revision"],task if scope.startswith("invitation:") else ""))
-        db.execute("UPDATE questions SET answer=?, author='owner', consent=? WHERE task=? AND id=?",
-                   (answer, consent, task, question_id))
-        chat_history.append(db, task, "answer:" + question_id, "owner", answer)
-        return saved
+    expiry = None
+    if memory is not None:
+        if not isinstance(memory, dict) or memory.get("scope") not in ("general", "project"):
+            raise ValueError("请确认这条记忆适用的范围。")
+        project_only, bound = explicit_limits(row["question"] + "。" + answer, today())
+        if project_only and memory["scope"] != "project":
+            raise ValueError("原话限定了本项目，请选择仅本项目。")
+        expiry = date.fromisoformat(memory["expires_on"]) if memory.get("expires_on") else None
+        if not expiry and memory.get("no_expiry") is not True:
+            raise ValueError("请选择失效日期，或明确选择长期有效。")
+        if (expiry and expiry <= today()) or (bound and (not expiry or expiry > bound)):
+            raise ValueError("失效日期应晚于今天，并在本人答复限定的期限内。")
+        if memory["scope"] == "general":
+            scope = "general"
+        elif not scope.startswith("project:") or memory.get("project_id") != scope.removeprefix("project:"):
+            raise ValueError("请重新确认这封邀约的所属项目后再保存。")
+    combined = "\n".join(part for part in (previous, answer) if part)
+    result = response_quality.inspect(data, scope, row["question"], combined, daily_budget=None)
+    with database(data) as db:
+        db.execute("BEGIN IMMEDIATE")
+        current = db.execute("SELECT * FROM questions WHERE task=? AND id=?", (task,question_id)).fetchone()
+        if current["answer"] != previous:
+            raise ValueError("问题已更新，请刷新。")
+        if knowledge.scope_of(db, task) != original_scope:
+            raise ValueError("邀约所属项目已更新，请刷新。")
+        status = response_quality.answer_status(result,current["followup_count"])
+        event = "answer:" + task + ":" + question_id + ":" + hashlib.sha256(answer.encode()).hexdigest()[:16]
+        saved, fact = knowledge.store_reviewed(db,scope,event,row["question"],combined,result,
+                                               expires_on=expiry.isoformat() if expiry else None)
+        for item in saved + ([fact] if fact else []):
+            db.execute("INSERT OR IGNORE INTO invitation_fact_grants VALUES(?,?,?)",
+                       (item["id"],item["revision"],task if scope.startswith("invitation:") else ""))
+        author = "owner" if status == "answered" else ("handoff" if status == "waiting_owner" else status)
+        db.execute("""UPDATE questions SET answer=?,author=?,consent=?,assessment=?,followup=?,
+            followup_count=followup_count+? WHERE task=? AND id=?""",
+            (answer,author,consent,json.dumps(result,ensure_ascii=False),result["followup"],
+             int(status=="waiting_owner"),task,question_id))
+        chat_history.append(db, task, event, "owner", answer)
+        return dict(fact or {},notice=response_quality.notice(result,status),answer_status=status)

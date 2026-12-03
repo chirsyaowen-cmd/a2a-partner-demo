@@ -73,6 +73,10 @@ def initialize(data):
             CREATE INDEX IF NOT EXISTS discovery_inbox
                 ON discovery_questions(direction,status,scope);
         """)
+        columns = {row[1] for row in db.execute("PRAGMA table_info(discovery_questions)")}
+        for column, declaration in (("assessment", "TEXT"), ("followup", "TEXT"), ("followup_count", "INTEGER NOT NULL DEFAULT 0")):
+            if column not in columns:
+                db.execute(f"ALTER TABLE discovery_questions ADD COLUMN {column} {declaration}")
 
 
 def settings(db, scope=None):
