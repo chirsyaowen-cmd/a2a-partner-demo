@@ -7,12 +7,25 @@ from uuid import uuid4
 
 import httpx
 
-from partner_web import Instance, workspace
+from partner_web import Instance, meeting_agenda, workspace
 
 
 class TwoWorkspacesTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.enterContext(patch("reception.propose", return_value={"action":"handoff", "text":"已收到邀约。"}))
+
+    def test_agenda_quotes_only_delivered_questions(self):
+        room = {"body": "想聊聊工厂试点", "reception": [], "questions": [
+            {"id": "pilot", "author": "handoff", "answer": None, "question": "仅自己可见的补问"},
+            {"id": "private", "author": "declined", "answer": "暂不讨论"},
+        ], "messages": [
+            {"event": "question:pilot", "text": "怎么评估试点效果？"},
+            {"event": "question:private", "text": "可以提供具体数据吗？"},
+            {"event": "answer:private", "text": "暂不讨论"},
+        ]}
+        self.assertEqual(meeting_agenda(room)[1]["quote"], "怎么评估试点效果？")
+        room["messages"] = []
+        self.assertEqual(meeting_agenda(room)[1]["quote"], "")
 
     async def test_investor_preference_confirmation_and_restart(self):
         initial = "看种子轮工业 AI，至少有一家付费试点，有制造业客户优先"
@@ -94,6 +107,8 @@ class TwoWorkspacesTest(unittest.IsolatedAsyncioTestCase):
     async def test_both_people_can_invite_and_decide_on_their_own_site(self):
         base_a, base_b = "https://a.example", "https://b.example"
         headers = {"X-Workspace-Action": "1"}
+        question = "工厂试点现在用在哪条产线？"
+        self.enterContext(patch("reception.propose", return_value={"action": "ask", "text": question}))
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             config_a = Instance("阿远", "小林", base_a, base_b, root/"a", "first-pw", "shared")
@@ -140,6 +155,7 @@ class TwoWorkspacesTest(unittest.IsolatedAsyncioTestCase):
                         ):
                             inbox = (await receiver.get("/workspace")).json()["inbox"]
                             self.assertEqual([(r["body"],r["person"]) for r in inbox],[(body,person)])
+                            self.assertNotIn("agenda", inbox[0])
                             payload = {"id":inbox[0]["id"],"choice":choice}
                             self.assertEqual((await other.post("/workspace/reply",json=payload)).status_code,400)
                             self.assertEqual((await receiver.post("/workspace/reply",json=payload)).status_code,200)
@@ -147,3 +163,14 @@ class TwoWorkspacesTest(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual((await owner.post("/workspace/refresh",json={"id":key})).status_code,200)
                         sent = (await owner.get("/workspace")).json()["sent"]
                         self.assertEqual([(r["id"],r["state"]) for r in sent],[(key,outcome)])
+                        receiver = b if owner is a else a
+                        received = (await receiver.get("/workspace")).json()["inbox"][0]
+                        if outcome == "已接受":
+                            agenda = received["agenda"]
+                            self.assertEqual(sent[0]["agenda"], agenda)
+                            self.assertEqual([step["minutes"] for step in agenda], [5, 15, 5])
+                            self.assertEqual(agenda[0]["quote"], received["body"])
+                            self.assertEqual(agenda[1]["quote"], question)
+                        else:
+                            self.assertNotIn("agenda", received)
+                            self.assertNotIn("agenda", sent[0])

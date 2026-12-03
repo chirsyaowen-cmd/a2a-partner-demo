@@ -1,12 +1,16 @@
 import tempfile
 import unittest
 import json
+import sqlite3
 from contextlib import AsyncExitStack
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
 import httpx
+from openai import APIStatusError, APITimeoutError
+import clarifications
 import knowledge
 from quality_fixtures import inspect_accepted
 
@@ -129,6 +133,44 @@ class InvitationScreeningTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.model.call_args.args[1]["项目与对话"]["answer"],answer)
         self.assertEqual(self.choose.call_count,2)
 
+    async def test_failure_causes_survive_retry_and_sync(self):
+        def reply(text):
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text))])
+
+        request = httpx.Request("POST", "https://provider.test")
+        responses = [
+            APITimeoutError(request),
+            APIStatusError("private provider message", response=httpx.Response(429, request=request), body=None),
+            reply("private invalid JSON"),
+            reply('{"status":"fit","text":"建议见面"}'),
+            reply('{"verdict":"unsupported"}'),
+            reply('{"status":"ask","text":"试点客户已经付费了吗？"}'),
+        ]
+        self.model.side_effect = clarifications.model_json
+        sdk = self.enterContext(patch("clarifications.model_client"))
+        sdk.return_value.__enter__.return_value.chat.completions.create.side_effect = responses
+        invite = str(uuid4())
+        await self.post(self.a, "send", id=invite, body=self.body)
+        record, = (await self.b.get("/workspace")).json()["inbox"]
+        task = record["id"]
+        for cause in ("超时", "HTTP 429", "有效 JSON", "verdict"):
+            self.assertIn(cause, record["screening"]["reason"])
+            await self.post(self.b, "retry-invitation-screening", id=task)
+            record, = (await self.b.get("/workspace")).json()["inbox"]
+        self.assertEqual(record["screening"]["status"], "ask")
+        with sqlite3.connect(self.configs[1].data / "inbox.sqlite") as db:
+            rows = db.execute("""SELECT stage,kind,detail FROM screening_failures
+                                 WHERE context_id=? AND turn_id='opening' ORDER BY id""", (task,)).fetchall()
+        self.assertEqual([(s, k) for s, k, _ in rows], [
+            ("初筛判断", "timeout"), ("初筛判断", "api_error"),
+            ("初筛判断", "invalid_format"), ("核对原文", "invalid_format")])
+        await self.post(self.a, "refresh", id=invite)
+        sent, = (await self.a.get("/workspace")).json()["sent"]
+        for room in (record, sent):
+            self.assertEqual([m["text"] for m in room["messages"] if m["speaker"] == "system"],
+                             [detail for _, _, detail in rows])
+            self.assertNotIn("private", str(room))
+
     async def test_direct_result_and_disabled_screening(self):
         self.model.side_effect = [dict(status="fit",text="邀约说明了客户实际付款。"),dict(verdict="supported",quote=self.paid)]
         await self.post(self.a, "send", id=str(uuid4()), body=self.paid)
@@ -175,6 +217,13 @@ class ScreeningTest(unittest.IsolatedAsyncioTestCase):
             directory = (await a.post("/workspace/investor-directory", json={})).json()["matches"]
             self.assertTrue(directory[0]["can_screen"])
             first = {"id": str(uuid4()), "investor_id": "demo-lin-yue", "summary": "有意向书。"}
+            with patch("screening.model_json", return_value={"text": "缺少结论"}):
+                result = (await a.post("/workspace/screen", json=first)).json()
+                self.assertEqual(result["status"], "unavailable")
+                self.assertIn("status", result["text"])
+            with sqlite3.connect(root/"b"/"inbox.sqlite") as db:
+                self.assertEqual(db.execute("""SELECT channel,kind FROM screening_failures
+                    WHERE context_id=?""", (first["id"],)).fetchall(), [("preview","invalid_format")])
             question = {"status": "ask", "text": "完成产线验证了吗？"}
             with patch("screening.model_json", side_effect=[question, {"quote": "并未授权的内容"}]):
                 result = await a.post("/workspace/screen", json=first)

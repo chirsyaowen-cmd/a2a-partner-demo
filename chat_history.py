@@ -25,11 +25,12 @@ def begin_input(db, task, key, body, *, speaker="sender"):
     return True
 
 
-def turn(db, task, key, body, kind, text, *, legacy=False):
+def turn(db, task, key, body, kind, text, *, legacy=False, failure_id=None):
     if key != "opening":
         append(db, task, f"turn:{key}:input", "sender", body, legacy=legacy)
     speaker = "system" if kind == "unavailable" else "agent"
-    append(db, task, f"turn:{key}:{speaker}", speaker, text, legacy=legacy)
+    event = f"turn:{key}:{speaker}" if failure_id is None else f"screening-failure:{failure_id}"
+    append(db, task, event, speaker, text, legacy=legacy)
 
 
 def question(db, task, key, body, agent_answer, *, legacy=False, pending_text="这个问题需要本人确认，我已帮你转达。"):

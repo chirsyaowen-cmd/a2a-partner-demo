@@ -158,7 +158,8 @@ class InvitationHandler(DefaultRequestHandler):
                 payload = json.loads(get_message_text(message))
                 if not isinstance(payload, dict):
                     raise ValueError("项目摘要格式有误。")
-                result = await asyncio.to_thread(screening.evaluate, self.data, payload)
+                result = await asyncio.to_thread(screening.evaluate, self.data, payload,
+                                                 message.context_id or message.message_id, message.message_id)
             except ValueError as exc:
                 raise InvalidParamsError(message=str(exc)) from exc
             return new_text_message(json.dumps(result, ensure_ascii=False), role=Role.ROLE_AGENT,

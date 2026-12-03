@@ -18,7 +18,7 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from dotenv import dotenv_values
-from openai import APIError, OpenAI
+from openai import APIConnectionError, APIError, APIResponseValidationError, APIStatusError, APITimeoutError, OpenAI
 
 from memory_demo import ENDPOINT, MODEL, ROOT
 
@@ -107,14 +107,20 @@ def thread(data, task, *, owner_view=False):
         return items
 
 
+class ModelReplyError(ValueError):
+    def __init__(self, kind, detail):
+        super().__init__(detail)
+        self.kind = kind
+
+
 def model_client(timeout):
     key = os.getenv("DEEPSEEK_API_KEY") or dotenv_values(ROOT / ".env").get("DEEPSEEK_API_KEY")
     if not key:
-        raise ValueError("请配置 DEEPSEEK_API_KEY。")
+        raise ModelReplyError("configuration", "工作台未配置 DeepSeek 密钥。")
     return OpenAI(base_url=ENDPOINT, api_key=key, timeout=timeout, max_retries=0)
 
 
-def model_json(instructions, payload, *, max_tokens=450, timeout=7):
+def _request_model_json(instructions, payload, max_tokens, timeout):
     try:
         with model_client(timeout) as client:
             response = model_usage.complete(client,
@@ -123,10 +129,46 @@ def model_json(instructions, payload, *, max_tokens=450, timeout=7):
                 max_tokens=max_tokens, response_format={"type":"json_object"},
                 extra_body={"thinking":{"type":"disabled"}},
             )
-        result = json.loads(response.choices[0].message.content or "{}")
-        return result if isinstance(result, dict) else {}
-    except (APIError, ValueError, TypeError) as exc:
-        logger.info("DeepSeek 未提供可用建议（%s），本次交由本人确认。", type(exc).__name__)
+    except (APITimeoutError, TimeoutError) as exc:
+        raise ModelReplyError("timeout", f"请求 DeepSeek 超时（超时设置 {timeout} 秒）。") from exc
+    except APIStatusError as exc:
+        raise ModelReplyError("api_error", f"DeepSeek 接口报错（HTTP {exc.status_code}）。") from exc
+    except APIConnectionError as exc:
+        raise ModelReplyError("api_error", "无法连接 DeepSeek 接口。") from exc
+    except (APIResponseValidationError, json.JSONDecodeError) as exc:
+        raise ModelReplyError("invalid_format", "DeepSeek 接口响应格式错误，无法读取回复。") from exc
+    except APIError as exc:
+        raise ModelReplyError("api_error", f"DeepSeek 接口报错（{type(exc).__name__}）。") from exc
+    except ModelReplyError:
+        raise
+    except (ValueError, TypeError) as exc:
+        raise ModelReplyError("api_error", f"模型客户端处理请求时出错（{type(exc).__name__}）。") from exc
+
+    choices = getattr(response, "choices", None)
+    if not isinstance(choices, list) or not choices:
+        raise ModelReplyError("invalid_format", "接口回复缺少可用的 choices。")
+    choice = choices[0]
+    content = getattr(getattr(choice, "message", None), "content", None)
+    if getattr(choice, "finish_reason", None) == "length":
+        raise ModelReplyError("invalid_format", "模型回复达到输出长度上限，被截断。")
+    if not isinstance(content, str) or not content.strip():
+        raise ModelReplyError("invalid_format", "模型回复缺少文字内容。")
+    try:
+        result = json.loads(content)
+    except json.JSONDecodeError as exc:
+        raise ModelReplyError("invalid_format", f"回复不是有效 JSON（第 {exc.lineno} 行、第 {exc.colno} 列）。") from exc
+    if not isinstance(result, dict):
+        raise ModelReplyError("invalid_format", "模型回复的 JSON 顶层必须是对象。")
+    return result
+
+
+def model_json(instructions, payload, *, max_tokens=450, timeout=7, raise_on_error=False):
+    try:
+        return _request_model_json(instructions, payload, max_tokens, timeout)
+    except ModelReplyError as exc:
+        if raise_on_error:
+            raise
+        logger.info("DeepSeek 未提供可用建议（%s）。", exc)
         return {}
 
 

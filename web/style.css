@@ -75,6 +75,13 @@ button:hover:not(:disabled) { filter:brightness(.96); }
 .mine .bubble { background:#dceee0; border-color:#c4ddca; border-radius:13px 2px 13px 13px; margin-left:auto; }
 .agent .bubble { background:#faf8ff; border-color:#ded6ed; }
 .system { font-size:12px; color:var(--quiet); text-align:center; margin:9px 0; }
+.meeting-agenda { max-width:38rem; margin:16px auto 0; padding:16px 20px; border:1px solid var(--edge); border-radius:12px; background:white; overflow-wrap:anywhere; }
+.meeting-agenda h3 { font-size:16px; color:var(--forest); }
+.meeting-agenda ol { margin:10px 0 0; padding-inline-start:1.5em; }
+.meeting-agenda li + li { margin-top:10px; }
+.meeting-agenda strong { margin-right:.7em; font-size:13px; color:var(--forest); white-space:nowrap; }
+.meeting-agenda blockquote { margin:4px 0 0; padding-left:9px; border-left:2px solid var(--edge); color:var(--quiet); white-space:pre-wrap; }
+.meeting-agenda summary { color:var(--quiet); font-size:13px; cursor:pointer; }
 .composer { padding:12px 19px 14px; border-top:1px solid var(--edge); }
 .tools, .controls { gap:8px; flex-wrap:wrap; }
 .tools:not(:empty) { margin-bottom:8px; }
