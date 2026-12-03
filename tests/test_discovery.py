@@ -12,6 +12,7 @@ import httpx
 
 import directory
 import discovery
+import discovery_store
 import knowledge
 import model_usage
 
@@ -52,6 +53,61 @@ class DiscoveryTest(unittest.IsolatedAsyncioTestCase):
     def configure(service, scope, summary, criteria="", fields=None):
         service.configure(scope, dict(enabled=True, published=True, summary=summary, criteria=criteria,
                                       fields=fields or {}))
+
+    async def test_owner_gets_one_private_comparison_per_change(self):
+        founder = self.service("founder", "founder")
+        scope = self.project(founder, "种子轮团队")
+        factory = self.service("factory", "investor")
+        clinic = self.service("clinic", "investor")
+        for service, summary in ((factory, "可以引荐工厂。"), (clinic, "可以引荐医院。")):
+            service.configure("investor", dict(enabled=False, published=True, summary=summary,
+                                                fields={"stages": ["种子轮"]}))
+            await service.tick()
+
+        def assess(data, purpose, instructions, payload, **kwargs):
+            priority = payload["我的委托"]
+            summary = payload["项目或投资人公开摘要"]
+            quote = summary if priority[-2:] in summary else ""
+            return dict(status="fit", reason="对方投资你需要的种子轮。", priority=priority, priority_quote=quote)
+
+        def messages(role="founder"):
+            with discovery_store.database(founder.data) as db:
+                rooms = discovery_store.owner_threads(db, role)
+                return [m["text"] for room in rooms for m in room["messages"]]
+
+        with patch.object(model_usage, "ask", side_effect=assess):
+            for priority, first, other in (("优先工厂", "factory", "clinic"), ("优先医院", "clinic", "factory")):
+                self.configure(founder, scope, "种子轮团队", priority, {"stages": ["种子轮"]})
+                await founder.tick()
+                self.assertEqual(founder.snapshot()["matches"][0]["peer_name"], first)
+                text = messages()[-1]
+                self.assertIn("建议先聊" + first, text)
+                self.assertIn(priority, text)
+                self.assertIn("可以引荐" + priority[-2:], text)
+                self.assertIn(other + "也符合基本条件", text)
+            self.assertEqual(len(messages()), 2)
+            self.assertEqual(messages("investor"), [])
+
+            # The other candidate has now provided the same capability. Both should be recommended.
+            factory.configure("investor", dict(summary="可以引荐医院。"))
+            await factory.tick()
+            await founder.tick()
+            self.assertIn("推荐factory", messages()[-1])
+            self.assertIn("推荐clinic", messages()[-1])
+            self.assertNotIn("先聊", messages()[-1])
+            restarted = discovery.Discovery(founder.config)
+            await restarted.tick()
+            self.assertEqual(len(messages()), 3)
+            with discovery_store.database(clinic.data) as db:
+                self.assertEqual(discovery_store.owner_threads(db, "investor"), [])
+
+    def test_priority_quote_must_preserve_limits_and_come_from_the_peer(self):
+        wishes = ["优先引荐医院"]
+        peer = {"summary": "暂时无法引荐医院。", "fields": {}}
+        for priority, quote in ((wishes[0], "引荐医院"), (wishes[0], "可以引荐医院"),
+                                ("优先出资", peer["summary"])):
+            result = {"priority": priority, "priority_quote": quote}
+            self.assertNotIn("quote", discovery._priority_basis(result, wishes, peer, []))
 
     async def test_directory_finds_new_projects_without_model_and_hides_withdrawn_cards(self):
         founder = self.service("founder", "founder")
