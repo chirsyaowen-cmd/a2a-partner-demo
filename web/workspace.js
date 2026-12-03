@@ -69,6 +69,8 @@ function updateRoleButton() {
   trigger.setAttribute("aria-label", label ? "修改身份，当前为" + label : "选择身份");
   trigger.disabled = false;
   const founder = snapshot.participant_role === "founder";
+  el("find-investors").hidden = !founder;
+  if (!founder && el("investor-dialog").open) el("investor-dialog").close();
   el("edit-bp").hidden = !founder;
   el("edit-bp").textContent = snapshot.bp ? "我的 BP" : "上传 BP";
   if (!founder && el("bp-dialog").open) el("bp-dialog").close();
@@ -76,6 +78,84 @@ function updateRoleButton() {
   if (el("edit-preference").hidden && el("preference-dialog").open) el("preference-dialog").close();
 }
 let editingProject = null, savingProject = false;
+
+const searchFields = ["stages", "sectors", "support"];
+let searchVersion = 0;
+
+function clearSearch() {
+  ++searchVersion;
+  el("investor-results").replaceChildren();
+  el("search-notice").textContent = "";
+}
+function searchProject() {
+  return snapshot.projects.find(p => p.project_id === el("search-project").value && p.status === "confirmed");
+}
+function resetCriteria() {
+  clearSearch();
+  for (const field of searchFields) el("search-" + field).value = "";
+  el("extract-criteria").disabled = !searchProject();
+}
+el("find-investors").onclick = () => {
+  const select = el("search-project");
+  select.replaceChildren();
+  for (const p of snapshot.projects.filter(p => p.status === "confirmed"))
+    select.add(new Option(p.filename, p.project_id));
+  select.add(new Option("直接填写条件", ""));
+  for (const field of searchFields) {
+    el("options-" + field).replaceChildren(...(snapshot.investor_options[field] || []).map(v => new Option(v, v)));
+  }
+  resetCriteria();
+  el("investor-dialog").showModal();
+};
+el("search-project").onchange = resetCriteria;
+el("investor-form").oninput = clearSearch;
+el("close-investors").onclick = () => el("investor-dialog").close();
+el("investor-dialog").onclose = clearSearch;
+el("extract-criteria").onclick = async () => {
+  const project = searchProject();
+  if (!project) return;
+  clearSearch();
+  const version = searchVersion;
+  el("search-notice").textContent = "正在读取项目介绍…";
+  try {
+    const values = await post("investor-criteria", {project_id: project.project_id, revision: project.revision});
+    if (version !== searchVersion) return;
+    for (const field of searchFields) el("search-" + field).value = values[field];
+    el("search-notice").textContent = "请核对条件后查找人选。";
+  } catch (error) {
+    if (version === searchVersion) el("search-notice").textContent = error.message;
+  }
+};
+el("investor-form").onsubmit = async event => {
+  event.preventDefault();
+  clearSearch();
+  const version = searchVersion;
+  const criteria = Object.fromEntries(searchFields.map(f => [f, el("search-" + f).value.trim()]));
+  const project = searchProject();
+  const introduction = project?.introduction || "";
+  el("search-notice").textContent = "正在匹配…";
+  try {
+    const {matches} = await post("find-investors", {criteria});
+    if (version !== searchVersion) return;
+    el("search-notice").textContent = matches.length ? "匹配的模拟投资人：" + matches.length + " 位" :
+      "没有符合全部条件的投资人。可以调整或清空一项条件。";
+    for (const person of matches) {
+      const card = node("section", "", "investor-result");
+      card.append(node("h3", person.name), node("p", person.reasons.join("；")), node("p", person.preference));
+      if (person.reachable) card.append(button("给" + person.name + "写邀约", () => {
+        el("investor-dialog").close();
+        const key = ["new", person.id, project?.project_id, project?.revision].join("/");
+        if (!drafts.has(key)) drafts.set(key, {id:crypto.randomUUID(), text:introduction, investor:person});
+        selectRoom(key);
+        el("body").focus();
+      }, "action"));
+      else card.append(node("small", "尚未配置此投资人的邀约地址"));
+      el("investor-results").append(card);
+    }
+  } catch (error) {
+    if (version === searchVersion) el("search-notice").textContent = error.message;
+  }
+};
 
 function showProject(id) {
   editingProject = snapshot.projects.find(project => project.project_id === id);
@@ -331,7 +411,7 @@ function drawFeed(room, sender, owner) {
     }
   }
   const pending = sending?.room === selected ? sending : null;
-  const signature = JSON.stringify([selected,events,room?.state,room?.body,pending]);
+  const signature = JSON.stringify([selected,owner,snapshot.participant_role,events,room?.state,room?.body,pending]);
   if (signature === feedSignature) return;
   const switching = feed.dataset.room !== selected;
   const stick = switching || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 90;
@@ -356,8 +436,9 @@ function drawFeed(room, sender, owner) {
       feed.append(node("div",owner+"（真人）"+room.state+"邀约","system"));
   } else if (!pending) {
     const empty = node("div","","empty");
-    empty.append(avatar(snapshot.peer,"person"),node("h3","向"+snapshot.peer+"发起邀约"),
-      node("p","从第一条消息开始这段对话。"));
+    if (owner) empty.append(avatar(owner,"person"), node("h3","向"+owner+"发起邀约"));
+    else empty.append(node("p", snapshot.participant_role === "founder" ?
+      "点击「找投资人」选择邀约对象。" : "请选择创业者身份后查找投资人。"));
     feed.append(empty);
   }
   if (pending) {
@@ -367,7 +448,10 @@ function drawFeed(room, sender, owner) {
   if (stick || pending) feed.scrollTop = feed.scrollHeight;
 }
 function route(row) {
-  if (!row) return {op:"send", label:"新邀约"};
+  if (!row) {
+    if (draft().investor && snapshot.participant_role !== "founder") return null;
+    return draft().investor || snapshot.peer ? {op:"send", label:"新邀约"} : null;
+  }
   const custom = draft().mode;
   if (row.side === "inbox") {
     const waiting = (row.questions || []).filter(q=>q.author === "handoff");
@@ -385,12 +469,12 @@ function render() {
   if (!snapshot) return;
   renderRooms();
   const row = active();
-  const owner = row?.side === "inbox" ? snapshot.name : row?.person || snapshot.peer;
+  const owner = row?.side === "inbox" ? snapshot.name : row?.person || draft().investor?.name || snapshot.peer;
   const sender = row?.side === "inbox" ? row.person : snapshot.name;
   el("room-title").textContent = row ? row.body : "新邀约";
   el("room-state").hidden = !row;
   el("room-state").textContent = row?.state || "";
-  el("members").textContent = sender+"（真人） · "+owner+"（真人） · "+owner+"的 AI 代理人";
+  el("members").textContent = owner ? sender+"（真人） · "+owner+"（真人） · "+owner+"的 AI 代理人" : "";
   drawFeed(row, sender, owner);
   const tools = el("tools");
   tools.replaceChildren();
@@ -516,6 +600,7 @@ el("form").onsubmit = event => {
     return;
   }
   const payload={id:row?.id || draft().id, body:text};
+  if (target.op === "send" && draft().investor) payload.investor_id = draft().investor.id;
   if (target.op === "answer") Object.assign(payload,{qid:target.qid,answer:text});
   if (target.op === "say" || target.op === "ask" || target.op === "chat")
     Object.assign(payload,{qid:draft().id,question:text,reply_to:target.reply_to});
