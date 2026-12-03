@@ -127,7 +127,8 @@ class DiscoveryTest(unittest.IsolatedAsyncioTestCase):
                 founder = self.service(f"founder{index}", "founder")
                 investor = self.service(f"investor{index}", "investor")
                 project = self.project(founder, summary)
-                self.configure(founder, project, summary, fields={field: [offered]})
+                founder.configure(project, dict(enabled=False, published=True, summary=summary,
+                                                criteria="", fields={field: [offered]}))
                 self.configure(investor, "investor", "投资人", fields={field: [wanted]})
                 await founder.tick()
                 with patch.object(model_usage, "ask", return_value={"status": expected, "reason": "按原文判断"}) as model:
