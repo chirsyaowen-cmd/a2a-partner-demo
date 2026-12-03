@@ -28,7 +28,8 @@ class ContinuousWorkspacesTest(unittest.IsolatedAsyncioTestCase):
                     return dict(status='ask', reason='需要确认付费情况', question='工厂试点已经付费了吗？', topic='paid_customers')
                 if payload.get('我的身份') == '创业者' and not payload.get('本轮原话'):
                     return dict(status='ask', reason='确认引荐安排', question='能为这个项目引荐工厂吗？', topic='factory_intro')
-                return dict(status='fit', reason='符合当前需求')
+                return dict(status='fit', reason='符合当前需求', priority=payload['我的委托'],
+                            priority_quote=payload['本轮原话'][0]['answer'])
             return {}
 
         with tempfile.TemporaryDirectory() as temp:
@@ -80,6 +81,7 @@ class ContinuousWorkspacesTest(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(investor['matches'], investor)
                 pending = founder['questions']
                 self.assertEqual(len(pending),1, founder)
+                self.assertFalse((await clients[0].get('/workspace')).json()['recommendations'])
                 answer = await post(clients[0], 'discovery-answer',dict(question_id=pending[0]['id'],text='已经付费，昨天收到首笔试点款。'))
                 self.assertIn('记住',answer['message'])
                 self.assertTrue(knowledge.facts(configs[0].data,'project:'+project))
@@ -95,6 +97,14 @@ class ContinuousWorkspacesTest(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(any(m['status']=='fit' for m in investor['matches']),investor)
                 founder = (await clients[0].get('/workspace/discovery')).json()
                 self.assertTrue(any(m['status']=='fit' for m in founder['matches']),founder)
+                for client, priority, quote in ((clients[0], '能帮助对接工厂', '可以为这个项目引荐两家工厂。'),
+                                                (clients[1], '已有付费试点的工业 AI 项目', '已经付费，昨天收到首笔试点款。')):
+                    workspace_data = (await client.get('/workspace')).json()
+                    messages = workspace_data['recommendations'][0]['messages']
+                    self.assertEqual(len(messages), 1)
+                    self.assertIn(priority, messages[0]['text'])
+                    self.assertIn('答复里写着「' + quote + '」', messages[0]['text'])
+                    self.assertFalse(workspace_data['sent'] or workspace_data['inbox'])
                 for sender, receiver, snapshot in ((0,1,founder),(1,0,investor)):
                     match = next(m for m in snapshot['matches'] if m['status']=='fit')
                     invite_id = str(uuid4())

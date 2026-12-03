@@ -31,7 +31,7 @@ DECISIONS = {"fit", "mismatch", "ask", "unknown"}
 REPLY_STATES = {"answered", "waiting_owner", "unavailable"}
 BATCH = 24
 MAX_ATTEMPTS = 4
-POLICY_VERSION = 4
+POLICY_VERSION = 5
 NO_FIELDS = "尚无可直接比较的明确条件。"
 
 
@@ -123,6 +123,52 @@ def _field_match(criteria, supplied):
     if reasons:
         return "fit", "，".join(reasons) + "。"
     return "unknown", NO_FIELDS
+
+
+def _match_version(setting, criteria, peer, fingerprint):
+    summary = setting["summary"] or setting["default_summary"]
+    session = state.digest([setting["fields"], summary, criteria, peer["fields"], peer["summary"]])
+    return session, state.digest([POLICY_VERSION, session, fingerprint, peer["evidence_revision"]])
+
+
+def _priority_basis(result, wishes, peer, answers):
+    # Both sides of a comparison must refer to words present in this assessment.
+    priority = result.get("priority")
+    if not isinstance(priority, str) or not priority.strip() or not any(priority in text for text in wishes):
+        return {}
+    quote = result.get("priority_quote")
+    if isinstance(quote, str) and quote.strip().rstrip("。！？!?."):
+        fields = [value for values in peer["fields"].values() for value in values]
+        for source, texts in (("答复", answers), ("资料", [peer["summary"], *fields])):
+            for text in texts:
+                for sentence in [text, *re.split(r"(?<=[。！？!?])|\n", text)]:
+                    if sentence.strip().rstrip("。！？!?.") == quote.strip().rstrip("。！？!?."):
+                        return {"priority": priority, "quote": sentence.strip(), "source": source}
+    return {"priority": priority}
+
+
+def _recommendation(candidates):
+    names = [c["name"] for c in candidates]
+    for candidate in candidates:
+        if names.count(candidate["name"]) > 1:
+            candidate["name"] += f"（{candidate['summary']}）"
+    backed = [c for c in candidates if c["basis"].get("quote")]
+    leads = backed or candidates
+    lines = []
+    for c in leads:
+        basis = c["basis"]
+        action = "建议先聊" if backed and len(backed) < len(candidates) else "推荐"
+        if basis.get("quote"):
+            reason = f"你提过「{basis['priority']}」，对方的{basis['source']}里写着「{basis['quote']}」。"
+        else:
+            reason = c["reason"]
+        lines.append(f"{action}{c['name']}。{reason}")
+    if len(backed) == 1:
+        priority = backed[0]["basis"]["priority"]
+        others = [c["name"] for c in candidates if c["basis"].get("priority") == priority and not c["basis"].get("quote")]
+        if others:
+            lines.append(f"{'、'.join(others)}也符合基本条件，这项偏好还待确认。")
+    return "\n".join(lines)
 
 
 def _budget_reset(now):
@@ -394,6 +440,7 @@ class Discovery:
             work = self._candidate_work(settings, time.time())
             for index in range(0, min(len(work), BATCH), 4):
                 await asyncio.gather(*(self._evaluate(*item) for item in work[index:index+4]))
+            self._send_recommendations()
             if len(work) > BATCH:
                 self.wake()
 
@@ -415,13 +462,13 @@ class Discovery:
                 pass
 
     def _private_criteria(self, db, setting):
-        if setting["criteria"] or any(setting["fields"].values()):
-            return setting["criteria"]
         if setting["scope"] == "investor":
-            return setting["default_summary"]
-        row = db.execute("SELECT preference FROM projects WHERE project_id=?",
-                         (setting["scope"].removeprefix("project:"),)).fetchone()
-        return row[0] if row else ""
+            preference = setting["default_summary"]
+        else:
+            row = db.execute("SELECT preference FROM projects WHERE project_id=?",
+                             (setting["scope"].removeprefix("project:"),)).fetchone()
+            preference = row[0] if row else ""
+        return "\n".join(dict.fromkeys(text for text in (preference, setting["criteria"]) if text))
 
     def _candidate_work(self, settings, now):
         work = []
@@ -445,9 +492,7 @@ class Discovery:
                     if not peer["url"]:
                         continue
                     match_id = _canonical_id("match", scope, peer["id"])
-                    own_summary = setting["summary"] or setting["default_summary"]
-                    session = state.digest([setting["fields"], own_summary, criteria, peer["fields"], peer["summary"]])
-                    signature = state.digest([POLICY_VERSION, session, fingerprint, peer["evidence_revision"]])
+                    session, signature = _match_version(setting, criteria, peer, fingerprint)
                     expected.add(match_id)
                     row = rows.get(match_id)
                     if row is None:
@@ -467,6 +512,45 @@ class Discovery:
             hidden = [(match_id,) for match_id, row in rows.items() if row["visible"] and match_id not in expected]
             db.executemany("UPDATE discovery_matches SET visible=0 WHERE id=?", hidden)
         return work
+
+    def _send_recommendations(self):
+        with state.database(self.data) as db:
+            db.execute("BEGIN IMMEDIATE")
+            for setting in state.settings(db):
+                if not setting["enabled"]:
+                    continue
+                scope = setting["scope"]
+                try:
+                    setting["default_summary"] = self._own_scope(db, scope, confirmed=True)
+                except (ValueError, PermissionError):
+                    continue
+                candidates = self._assessed_candidates(db, setting)
+                if candidates is not None:
+                    state.recommend(db, scope, _recommendation(candidates))
+
+    def _assessed_candidates(self, db, setting):
+        scope = setting["scope"]
+        criteria = self._private_criteria(db, setting)
+        fingerprint = knowledge.fingerprint(self.data, scope, shared_only=False)
+        candidates = []
+        for row in db.execute("""
+            SELECT m.status,m.reason,m.priority_basis,m.signature,d.card FROM discovery_matches m
+            JOIN discovery_directory d ON d.id=m.peer_id
+            WHERE m.scope=? AND m.visible AND NOT m.ignored ORDER BY m.peer_id
+        """, (scope,)):
+            peer = json.loads(row["card"])
+            if not peer["active"]:
+                continue
+            if row["signature"] != _match_version(setting, criteria, peer, fingerprint)[1]:
+                # Wait for the whole group to use the current preferences before comparing.
+                return None
+            if row["status"] == "fit":
+                _, conflict, _ = mandate.compare(setting["answers"], peer.get("funding", {}))
+                if conflict:
+                    continue
+                candidates.append(dict(name=peer["name"], summary=peer["summary"], reason=row["reason"],
+                                       basis=json.loads(row["priority_basis"])))
+        return candidates
 
     def _setting(self, scope, *, published=False):
         with state.database(self.data) as db:
@@ -493,10 +577,10 @@ class Discovery:
             if not row or row["ignored"] or not row["visible"]:
                 return
             questions = state.match_questions(db, match_id, row["session"])
-        def finish(status, reason, *, attempts=0, next_run=0):
+        def finish(status, reason, *, priority_basis=None, attempts=0, next_run=0):
             with state.database(self.data) as db:
                 state.save_match(db, match_id, signature, status, reason, attempts=attempts,
-                                 next_run=next_run, now=now)
+                                 priority_basis=priority_basis, next_run=next_run, now=now)
 
         def retry(status, reason):
             attempts = row["attempts"] + 1 if row["signature"] == signature else 1
@@ -526,7 +610,8 @@ class Discovery:
 
             evidence = [{"question": q["question"], "answer": q["answer"]} for q in current
                         if q["status"] == "answered"]
-            if not setting["local_criteria"] and (field_status == "fit" or not any(setting["fields"].values())):
+            if (not setting["local_criteria"] and not knowledge.facts(self.data, scope)
+                    and (field_status == "fit" or not any(setting["fields"].values()))):
                 finish(field_status, field_reason, next_run=now+self.interval if current else 0)
                 return
             result = await self._assess(setting, peer, match_id, signature, current, evidence, field_reason)
@@ -539,7 +624,8 @@ class Discovery:
                 return
             reason = _text(result.get("reason") or result.get("text") or field_reason, 2000)
             if decision != "ask":
-                finish(decision, reason, next_run=now+self.interval if current else 0)
+                finish(decision, reason, priority_basis=result.get("basis") if decision == "fit" else None,
+                       next_run=now+self.interval if current else 0)
                 return
             question = _text(result.get("question") or result.get("text"), 1000)
             topic = _text(result.get("topic") or question[:200], 200)
@@ -567,7 +653,7 @@ class Discovery:
 
     async def _assess(self, setting, peer, match_id, signature, questions, evidence, field_reason):
         cache_key = state.digest(["assessment-v1", signature, [
-            (q["id"], q["status"], q["source_revision"]) for q in questions
+            (q["id"], q["status"], q["source_revision"], q["answer"]) for q in questions
         ]])
         with state.database(self.data) as db:
             saved = db.execute("""
@@ -591,7 +677,10 @@ class Discovery:
             "阶段、行业和资源条件是自由文字，按通常含义理解中英文别名、上下位概念和实际能力。"
             "字面比较只记录写法差异。判断以完整原文含义为准，保留否定和限定条件。"
             "用 fit/mismatch/unknown/ask 之一作为 status，reason 为简短中文理由。"
-            "原文已经说明满足所有要求时返回 fit，明确否定一项必要条件时返回 mismatch。"
+            "必要条件都满足时返回 fit，明确否定一项必要条件时返回 mismatch。优先或加分项尚未确认不等于缺少必要条件。"
+            "fit 的 reason 直接向主人说明哪项需求与对方哪条具体事实相符，有新答复时优先引用相关原话。"
+            "priority 填主人在委托或适用记忆中明确最看重的一项偏好的原文短句，即使对方尚未确认也填同一句。"
+            "没有明确的优先项填空。priority_quote 逐字引用对方明确满足该项的完整短句或字段值，保留限定，有否定或不确定就填空。"
             "仅当必要事实尚未出现在资料中、且答案能改变判断时用 ask，给出 question 和稳定的短 topic。"
             "原文的明确陈述视为本轮依据；问题限于本人已提出的要求。"
             "已追问仍无法判断或无法形成具体问题时用 unknown。"
@@ -608,12 +697,13 @@ class Discovery:
             return None
         with state.database(self.data) as db:
             criteria = self._private_criteria(db, live)
-        summary = live["summary"] or live["default_summary"]
-        session = state.digest([live["fields"], summary, criteria, peer["fields"], peer["summary"]])
         current = knowledge.fingerprint(self.data, scope, shared_only=False)
-        if state.digest([POLICY_VERSION, session, current, peer["evidence_revision"]]) != signature:
+        if _match_version(live, criteria, peer, current)[1] != signature:
             return None
         if isinstance(result.get("status"), str) and result["status"] in DECISIONS:
+            if result["status"] == "fit":
+                result["reason"] = _text(result.get("reason") or result.get("text"))
+                result["basis"] = _priority_basis(result, [criteria, *memories], peer, [e["answer"] for e in evidence])
             with state.database(self.data) as db:
                 db.execute("INSERT OR IGNORE INTO discovery_model_cache VALUES(?,?,?)",
                            (match_id, cache_key, state.dump(result)))
@@ -940,11 +1030,12 @@ class Discovery:
                 history = [dict(item, text=item["reason"]) for item in json.loads(row["history"])]
                 matches.append(dict(id=row["id"], scope=scope, peer_id=peer["id"], peer_name=peer["name"],
                                     peer_url=peer["url"], status=status, reason=reason, summary=peer["summary"],
+                                    preferred=bool(json.loads(row["priority_basis"]).get("quote")),
                                     funding_order=funding_order, funding_reason=funding_reason,
                                     questions=[dict(id=q["id"], question=q["question"], answer=q["answer"],
                                                     status=q["status"]) for q in questions], history=history))
             rank = {"fit": 0, "waiting_owner": 1, "queued": 2, "unknown": 3, "mismatch": 7, "ignored": 8}
-            matches.sort(key=lambda row: (rank.get(row["status"], 4), row["funding_order"], row["peer_id"]))
+            matches.sort(key=lambda row: (rank.get(row["status"], 4), not row["preferred"], row["funding_order"], row["peer_id"]))
             incoming = [dict(id=row["id"], scope=row["scope"], question=row["question"], peer_name=row["peer_name"],
                              peer_id=row["peer_id"])
                         for row in db.execute("""

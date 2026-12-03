@@ -64,6 +64,13 @@ def initialize(data):
                 match_id TEXT NOT NULL, input_digest TEXT NOT NULL, result TEXT NOT NULL,
                 PRIMARY KEY(match_id,input_digest)
             );
+            CREATE TABLE IF NOT EXISTS discovery_owner_messages (
+                id INTEGER PRIMARY KEY, scope TEXT NOT NULL, text TEXT NOT NULL,
+                current INTEGER NOT NULL DEFAULT 1,
+                at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+            );
+            CREATE INDEX IF NOT EXISTS discovery_owner_thread ON discovery_owner_messages(scope,id);
+            CREATE UNIQUE INDEX IF NOT EXISTS discovery_current_message ON discovery_owner_messages(scope) WHERE current=1;
             CREATE TABLE IF NOT EXISTS discovery_questions (
                 direction TEXT NOT NULL, id TEXT NOT NULL, scope TEXT NOT NULL,
                 peer_id TEXT NOT NULL, peer_name TEXT NOT NULL,
@@ -81,6 +88,9 @@ def initialize(data):
             CREATE INDEX IF NOT EXISTS discovery_inbox
                 ON discovery_questions(direction,status,scope);
         """)
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(discovery_matches)")}
+        if "priority_basis" not in columns:
+            db.execute("ALTER TABLE discovery_matches ADD COLUMN priority_basis TEXT NOT NULL DEFAULT '{}'")
 
 
 def settings(db, scope=None):
@@ -96,15 +106,39 @@ def cards(db):
     return [json.loads(row[0]) for row in db.execute("SELECT card FROM discovery_directory")]
 
 
-def save_match(db, match_id, signature, status, reason, *, attempts=0, next_run=0, now):
+def save_match(db, match_id, signature, status, reason, *, priority_basis=None, attempts=0, next_run=0, now):
     row = db.execute("SELECT status, reason, history FROM discovery_matches WHERE id=?", (match_id,)).fetchone()
     history = json.loads(row["history"])
     if (status, reason) != (row["status"], row["reason"]):
         history.append(dict(status=status, reason=reason, at=now))
     db.execute("""
-        UPDATE discovery_matches SET signature=?,status=?,reason=?,history=?,attempts=?,next_run=?
+        UPDATE discovery_matches SET signature=?,status=?,reason=?,history=?,attempts=?,next_run=?,priority_basis=?
         WHERE id=? AND ignored=0
-    """, (signature, status, reason, dump(history[-30:]), attempts, next_run, match_id))
+    """, (signature, status, reason, dump(history[-30:]), attempts, next_run, dump(priority_basis or {}), match_id))
+
+
+def recommend(db, scope, text):
+    current = db.execute("SELECT text FROM discovery_owner_messages WHERE scope=? AND current=1", (scope,)).fetchone()
+    if current and current[0] == text:
+        return
+    if current:
+        db.execute("UPDATE discovery_owner_messages SET current=0 WHERE scope=? AND current=1", (scope,))
+    if text:
+        db.execute("INSERT INTO discovery_owner_messages(scope,text) VALUES(?,?)", (scope, text))
+
+
+def owner_threads(db, role):
+    rooms = {}
+    for row in db.execute("""
+        SELECT m.scope,m.text,m.at,p.filename FROM discovery_owner_messages m
+        LEFT JOIN projects p ON m.scope='project:' || p.project_id
+        WHERE (?='investor' AND m.scope='investor') OR (?='founder' AND p.project_id IS NOT NULL)
+        ORDER BY m.id
+    """, (role, role)):
+        scope = row["scope"]
+        room = rooms.setdefault(scope, dict(scope=scope, project=row["filename"], messages=[]))
+        room["messages"].append(dict(text=row["text"], at=row["at"]))
+    return sorted(rooms.values(), key=lambda room: room["messages"][-1]["at"], reverse=True)
 
 
 def match_questions(db, match_id, session=None):

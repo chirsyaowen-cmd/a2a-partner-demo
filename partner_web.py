@@ -29,6 +29,7 @@ import projects
 import reception
 import chat_history
 import discovery
+import discovery_store
 import knowledge
 import model_usage
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -204,12 +205,13 @@ def workspace(config, port):
                 LEFT JOIN projects ON active = 1 AND participant_role = 'founder'
                 WHERE profile.id = 1""").fetchone()
             introductions = project_introduction.projects(db) if row and row["participant_role"] == "founder" else []
+            recommendations = discovery_store.owner_threads(db, row["participant_role"] if row else None)
         return JSONResponse(dict(name=config.name, peer=config.peer_name, sent=sent, inbox=inbox,
                                  participant_role=row["participant_role"] if row else None, projects=introductions, assignment_projects=catalog,
                                  investor_options=investor_search.OPTIONS if row and row["participant_role"] == "founder" else {},
                                  screening_enabled=bool(row and row["screening_enabled"]),
                                  investor_preference=row["preference"] if row else None,
-                                 discovery_ready=bool(config.directory_url),
+                                 discovery_ready=bool(config.directory_url), recommendations=recommendations,
                                  bp=dict(filename=row["filename"], pages=row["pages"]) if row and row["filename"] else None,
                                  conditions="，".join(f"{LABELS[k]}：{saved[k]}" for k in LABELS if k in saved)))
 

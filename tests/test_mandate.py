@@ -146,6 +146,10 @@ class MandateWorkspaceTests(unittest.IsolatedAsyncioTestCase):
                 await service("outside").tick()
                 await service("founder").tick()
                 self.assertEqual((await matches("founder"))[-1]["status"], "mismatch")
+                rooms = (await clients["founder"].get("/workspace")).json()["recommendations"]
+                latest = next(room for room in rooms if room["scope"] == scope)["messages"][-1]["text"]
+                self.assertIn("pending", latest)
+                self.assertNotIn("outside", latest)
 
                 # Withdrawing either item removes it from both the directory and outgoing question cards.
                 draft = await post("pending", "intake-start", scope="investor")
