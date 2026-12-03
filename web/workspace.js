@@ -68,7 +68,51 @@ function updateRoleButton() {
   trigger.textContent = label || "选择身份";
   trigger.setAttribute("aria-label", label ? "修改身份，当前为" + label : "选择身份");
   trigger.disabled = false;
+  const founder = snapshot.participant_role === "founder";
+  el("edit-bp").hidden = !founder;
+  el("edit-bp").textContent = snapshot.bp ? "我的 BP" : "上传 BP";
+  el("bp-current").textContent = snapshot.bp ? "当前 BP：" + snapshot.bp.filename + "（" + snapshot.bp.pages + " 页）" : "";
+  if (!founder && el("bp-dialog").open) el("bp-dialog").close();
 }
+el("edit-bp").onclick = () => {
+  el("bp-form").reset();
+  el("bp-notice").textContent = "";
+  el("bp-dialog").showModal();
+};
+el("close-bp").onclick = () => el("bp-dialog").close();
+el("bp-dialog").oncancel = event => {
+  if (el("save-bp").disabled) event.preventDefault();
+};
+el("bp-form").onsubmit = async event => {
+  event.preventDefault();
+  const file = el("bp-file").files[0];
+  if (!file || el("save-bp").disabled) return;
+  if (file.size > 10 * 1024 * 1024) {
+    el("bp-notice").textContent = "PDF 须在 10 MB 以内。";
+    return;
+  }
+  el("save-bp").disabled = el("bp-file").disabled = el("close-bp").disabled = true;
+  el("bp-notice").textContent = "正在读取 PDF…";
+  try {
+    const response = await fetch("/workspace/bp?" + new URLSearchParams({name: file.name}), {
+      method: "POST", headers: {"Content-Type":"application/pdf", "X-Workspace-Action":"1"}, body: file
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw Error(error.error || "上传未完成，请重试。");
+    }
+    const bp = await response.json();
+    ++sequence;
+    snapshot.bp = bp;
+    updateRoleButton();
+    el("bp-form").reset();
+    el("bp-notice").textContent = "已读取，Agent 可以引用这份 BP。";
+  } catch (error) {
+    el("bp-notice").textContent = error.message;
+  } finally {
+    el("save-bp").disabled = el("bp-file").disabled = el("close-bp").disabled = false;
+  }
+};
 el("edit-role").onclick = () => {
   const form = el("role-form");
   form.reset();

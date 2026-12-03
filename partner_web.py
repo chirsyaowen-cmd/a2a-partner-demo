@@ -20,6 +20,7 @@ from a2a.types import GetTaskRequest, ListTasksRequest, Role, SendMessageRequest
 from a2a.helpers import get_message_text, new_text_message
 from google.protobuf.json_format import MessageToDict
 
+import business_plan
 import clarifications
 import reception
 import chat_history
@@ -59,11 +60,6 @@ def workspace(config, port):
     store = app.state.task_store
     outbox = config.data / "outbox.sqlite"
     profile = config.data / "profile.sqlite"
-    with closing(sqlite3.connect(profile)) as db, db:
-        db.execute("""CREATE TABLE IF NOT EXISTS profile (
-            id INTEGER PRIMARY KEY CHECK (id = 1), participant_role TEXT NOT NULL
-        )""")
-
     with closing(sqlite3.connect(outbox)) as db, db:
         db.execute("""CREATE TABLE IF NOT EXISTS sent (
             id TEXT PRIMARY KEY, peer_url TEXT NOT NULL, peer_name TEXT NOT NULL,
@@ -144,10 +140,18 @@ def workspace(config, port):
             with closing(sqlite3.connect(pref_path)) as db:
                 saved = preferences(db, "demo")
         with closing(sqlite3.connect(profile)) as db:
-            row = db.execute("SELECT participant_role FROM profile WHERE id = 1").fetchone()
+            row = db.execute("""SELECT participant_role, filename, pages FROM profile
+                                LEFT JOIN business_plan USING(id) WHERE profile.id=1""").fetchone()
         return JSONResponse(dict(name=config.name, peer=config.peer_name, sent=sent, inbox=inbox,
                                  participant_role=row[0] if row else None,
+                                 bp=dict(filename=row[1], pages=row[2]) if row and row[0] == "founder" and row[1] else None,
                                  conditions="，".join(f"{LABELS[k]}：{saved[k]}" for k in LABELS if k in saved)))
+
+    bp_upload_slot = asyncio.Semaphore(1)
+
+    async def upload_bp(request):
+        async with bp_upload_slot:
+            return await business_plan.upload(request, profile)
 
     async def action(request):
         op = request.path_params["op"]
@@ -277,6 +281,7 @@ def workspace(config, port):
 
     app.add_middleware(BaseHTTPMiddleware, dispatch=check_access)
     app.routes.extend([Route("/", home), Route("/workspace", snapshot),
+                       Route("/workspace/bp", upload_bp, methods=["POST"]),
                        Route("/workspace/{op}", action, methods=["POST"])])
     app.mount("/assets", StaticFiles(directory=ROOT / "web"), name="assets")
     return app
