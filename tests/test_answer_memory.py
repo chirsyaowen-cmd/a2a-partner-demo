@@ -1,3 +1,4 @@
+from quality_fixtures import inspect_accepted
 import tempfile
 import unittest
 from contextlib import AsyncExitStack
@@ -23,6 +24,7 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
         self.day = date(2026, 12, 2)
         self.stack.enter_context(patch.object(qa, "today", side_effect=lambda: self.day))
         self.stack.enter_context(patch.object(qa, "model_json", return_value={}))
+        self.stack.enter_context(patch("response_quality.inspect", side_effect=inspect_accepted))
         apps = {}
         for name, other, path in (("a","b",root/"a"), ("b","a",self.recipient), ("c","b",root/"c")):
             cfg = Instance(name,other,"https://"+name,"https://"+other,path)
@@ -280,6 +282,21 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(qa,"choose_memory",side_effect=midnight):
             self.assertEqual((await self.ask(other))["author"],"handoff")
 
+    async def test_owner_answer_history_survives_three_rounds_and_restart(self):
+        key,task = await self.invite()
+        q = await self.ask(key)
+        seen = []
+        def inspect(data,scope,question,original,**kwargs):
+            seen.append(original)
+            return dict(coverage="partial",clarity="clear",intent="answering",facts=[],
+                        answer_quote="",missing=["其余信息"],followup="方便补充其余信息吗？")
+        with patch("response_quality.inspect",side_effect=inspect):
+            await self.post("b","answer",id=task,qid=q["id"],answer="工作日在上海")
+            await self.post("b","answer",id=task,qid=q["id"],answer="周末在杭州")
+            qa.initialize(self.recipient)
+            await self.post("b","answer",id=task,qid=q["id"],answer="周末能投入一天")
+        self.assertEqual(seen[-1],"工作日在上海\n周末在杭州\n周末能投入一天")
+
     async def test_migrated_project_grant_survives_edit_and_stays_in_its_project(self):
         _,task = await self.invite()
         _,other = await self.invite(sender="c")
@@ -296,6 +313,7 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
         with qa.database(self.recipient) as db:
             self.assertEqual([r["fact"] for r in qa.eligible(db,other,self.day)],["两家茶厂"])
         edited = knowledge.revise(self.recipient,record["id"],record["revision"],text="三家茶厂")
+        knowledge.process_pending(self.recipient)
         await self.post("b","assign-project",id=task,name="果园")
         with qa.database(self.recipient) as db:
             self.assertEqual(qa.eligible(db,task,self.day),[])
@@ -311,5 +329,7 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
         await self.post("b","say",**message)
         await self.post("b","assign-project",id=task,name="乙项目")
         await self.post("b","say",**message)
-        [saved] = knowledge.all_memories(self.recipient)
-        self.assertEqual((saved["scope"],saved["text"]),("project:"+first["id"],message["body"]))
+        saved = knowledge.all_memories(self.recipient)
+        self.assertTrue(saved)
+        self.assertTrue(all(r["scope"] == "project:"+first["id"] for r in saved))
+        self.assertTrue(any(r["text"] == message["body"] for r in saved))

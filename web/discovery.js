@@ -60,11 +60,17 @@
   function renderQuestions() {
     const container = get("discovery-questions");
     container.replaceChildren();
-    const questions = (data.questions || []).filter(item => item.scope === scope);
+    const questions = [...(data.questions || []), ...(data.paused_questions || [])].filter(item => item.scope === scope);
     if (!questions.length) container.append(line("p", "暂时没有需要你回答的问题。", "discovery-hint"));
     for (const question of questions) {
       const card = line("article", "", "discovery-card");
-      card.append(line("strong", (question.peer_name || "对方") + "想了解"), line("p", question.question));
+      const paused = ["deferred", "declined", "needs_information"].includes(question.status);
+      const content = paused ? document.createElement("details") : card;
+      if (paused) {
+        content.append(line("summary", "本题已暂停，可主动补充"));
+        card.append(content);
+      }
+      content.append(line("strong", (question.peer_name || "对方") + "想了解"), line("p", question.question));
       const form = document.createElement("form");
       const answer = document.createElement("textarea");
       answer.rows = 2; answer.maxLength = 2000; answer.required = true;
@@ -77,11 +83,12 @@
       form.onsubmit = async event => {
         event.preventDefault();
         send.disabled = true;
-        const ok = await operate("discovery-answer", {question_id: question.id, text: answer.value.trim()});
-        if (ok) answerDrafts.delete(question.id);
-        else send.disabled = false;
+        const text = answer.value.trim();
+        answerDrafts.delete(question.id);
+        const ok = await operate("discovery-answer", {question_id: question.id, text});
+        if (!ok) { answerDrafts.set(question.id, text); send.disabled = false; }
       };
-      card.append(form); container.append(card);
+      content.append(form); container.append(card);
     }
   }
   function historyLines(item) {
@@ -140,7 +147,8 @@
       card.append(line("strong", fact.topic || fact.question || "我的回答"), line("p", fact.text));
       const today = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Shanghai", year:"numeric", month:"2-digit", day:"2-digit"}).format(new Date());
       const expired = fact.expires_on && fact.expires_on <= today;
-      const state = fact.retracted ? "已撤回" : expired ? "已失效" : fact.shared ? "可分享" : "仅自己使用";
+      const state = fact.state === "pending" ? "正在检查，暂未用于回答" : fact.state === "rejected" ? "原始记录" :
+        fact.retracted ? "已撤回" : expired ? "已失效" : fact.shared ? "可分享" : "仅自己使用";
       const label = fact.scope_label || (fact.scope === "general" ? "通用" : fact.scope === "investor" ? "投资偏好" : fact.scope?.startsWith("invitation:") ? "邀约专属" : scopeName(fact.scope));
       card.append(line("p", (all ? label + " · " : "") + state + (fact.expires_on ? " · 失效日期 " + fact.expires_on : ""), "discovery-hint"));
       if (fact.retracted) { container.append(card); continue; }

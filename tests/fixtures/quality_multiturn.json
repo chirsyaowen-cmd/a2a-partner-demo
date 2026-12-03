@@ -1,0 +1,20 @@
+[
+  {"id":"factory_rollout","question":"现在有几处试点、几家已付款、回款合计多少元？","turns":[
+    {"reply":"试点落在四家工厂。","status":"waiting_owner"},
+    {"reply":"当中两家已经打款。","status":"needs_information"},
+    {"reply":"到账合计八万六千元。","status":"answered"}],
+    "answer_contains":["四家","两家","八万六千"],"fields":["pilot_count","paid_customer_count","pilot_revenue"]},
+  {"id":"correct_payment","question":"现阶段有付费客户吗？","turns":[
+    {"reply":"上周有两家客户付过款。","status":"answered"},
+    {"question":"重新核对当前的付费客户数量。","reply":"之前说错了。那两家只是口头答应，目前还没有任何客户付过钱。","status":"answered"}],
+    "answer_contains":["还没有"],"fields":["paid_customer_count"],"superseded":["上周有两家客户付过款。"]},
+  {"id":"resume_funding","question":"本轮目标融资多少元，资金到位多少元？","turns":[
+    {"reply":"想融三百万元。","status":"waiting_owner"},
+    {"reply":"到账的事过两天再聊。","status":"deferred"},
+    {"reply":"现在可以说了，已经到账五十万元。","status":"answered"}],
+    "answer_contains":["三百万元","五十万元"],"fields":["funding_target","funding_received"]},
+  {"id":"conditional_receipt","question":"客户的钱已经到账了吗？","turns":[
+    {"reply":"客户答应，如果下周验收通过就打款。","status":"waiting_owner"},
+    {"reply":"目前账户里还没收到这笔钱。","status":"answered"}],
+    "answer_contains":["还没收到"]}
+]

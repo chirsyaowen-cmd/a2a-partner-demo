@@ -1,3 +1,4 @@
+from quality_fixtures import accepted
 import asyncio
 import sqlite3
 import tempfile
@@ -23,6 +24,10 @@ class ContinuousWorkspacesTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.Future()
 
         def model(data, purpose, instructions, payload, **kwargs):
+            if purpose == 'response-evidence-check':
+                return {'assessment_valid':True}
+            if purpose == 'response-quality':
+                return accepted(payload['问题'],payload['本人原话'])
             if purpose == 'discovery-match':
                 if payload.get('我的身份') == '投资人' and not payload.get('本轮原话'):
                     return dict(status='ask', reason='需要确认付费情况', question='工厂试点已经付费了吗？', topic='paid_customers')

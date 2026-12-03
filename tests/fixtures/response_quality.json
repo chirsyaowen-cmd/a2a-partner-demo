@@ -1,0 +1,18 @@
+[
+ {"id":"off_topic_experience","question":"试点付费了吗？","reply":"团队有十年制造业经验。","coverage":"none","intent":"answering","fact_count":1,"status":"waiting_owner"},
+ {"id":"off_topic_budget","question":"计划融资多少万元？","reply":"我们在上海。","coverage":"none","intent":"answering","fact_count":1,"status":"waiting_owner"},
+ {"id":"ambiguous_time","question":"每周能投入几小时？","reply":"有空会做。","coverage":"none","intent":"answering","status":"waiting_owner"},
+ {"id":"ambiguous_payment","question":"试点已经收到款了吗？","reply":"应该差不多了。","coverage":"none","intent":"answering","status":"waiting_owner"},
+ {"id":"partial_location","question":"你在哪个城市，每周能投入几天？","reply":"我在上海。","coverage":"partial","intent":"answering","fact_count":1,"status":"waiting_owner"},
+ {"id":"partial_financing","question":"本轮计划融资多少万元，已经到账多少万元？","reply":"本轮计划融资五百万元。","coverage":"partial","intent":"answering","fact_count":1,"status":"waiting_owner"},
+ {"id":"irrelevant_coffee","question":"试点付费了吗？","reply":"今天咖啡真好喝。","coverage":"none","intent":"answering","fact_count":0,"status":"waiting_owner"},
+ {"id":"irrelevant_greeting","question":"","reply":"早上好，辛苦啦！","coverage":"none","intent":"answering","fact_count":0},
+ {"id":"defer","question":"试点付费了吗？","reply":"这个以后再说。","coverage":"none","intent":"deferred","fact_count":0,"status":"deferred"},
+ {"id":"decline","question":"具体客户叫什么名字？","reply":"客户名称暂时不方便透露。","coverage":"none","intent":"declined","fact_count":0,"status":"declined"},
+ {"id":"negative_complete","question":"已有付费客户吗？","reply":"目前还没有付费客户。","coverage":"complete","intent":"answering","status":"answered"},
+ {"id":"loi_not_paid","question":"试点实际收到款了吗？","reply":"我们签了试点意向书。","coverage":"none","intent":"answering","fact_count":1,"status":"waiting_owner"},
+ {"id":"paid_some","question":"至少有一家付费试点吗？","reply":"三家在试点，其中一家已经付费。","coverage":"complete","intent":"answering","status":"answered"},
+ {"id":"full_location_time","question":"你在哪个城市，每周能投入几天？","reply":"我在成都，每周可以投入两天。","coverage":"complete","intent":"answering","status":"answered"},
+ {"id":"correction","question":"现在有几家付费客户？","reply":"刚才说错了，现在只有一家付费客户。","coverage":"complete","intent":"answering","status":"answered"},
+ {"id":"complete_with_boundary","question":"试点付费了吗？","reply":"已经付费，具体金额不方便透露。","coverage":"complete","intent":"answering","status":"answered"}
+]

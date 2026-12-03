@@ -1,0 +1,19 @@
+[
+  {"id":"ceramic_funding","question":"这一轮希望融多少，已经收到的资金是多少？","turns":[
+    {"reply":"拟募集二百万元。","status":"waiting_owner"},
+    {"reply":"到账数字还没核对，先别问这部分。","status":"deferred"},
+    {"reply":"刚刚核实了，账户已收到三十万元。","status":"answered"}],
+    "answer_contains":["二百万元","三十万元"],"fields":["funding_target","funding_received"]},
+  {"id":"schedule_correction","question":"每周可以投入多少小时？","turns":[
+    {"reply":"每星期能拿出十二小时。","status":"answered"},
+    {"question":"重新确认你每周能投入的时长。","reply":"我刚核对排班，之前估得太多，每星期只能六小时。","status":"answered"}],
+    "answer_contains":["六小时"],"fields":["weekly_hours"],"superseded":["每星期能拿出十二小时。"]},
+  {"id":"team_profile","question":"项目在哪个城市、融资阶段是什么、团队有几年相关经验？","turns":[
+    {"reply":"公司在苏州。","status":"waiting_owner"},
+    {"reply":"我们在天使轮。","status":"needs_information"},
+    {"reply":"核心成员有七年行业经验。","status":"answered"}],
+    "answer_contains":["苏州","天使轮","七年"],"fields":["location","stage","experience"]},
+  {"id":"customer_privacy","question":"这次试点合作的客户叫什么名字？","turns":[
+    {"reply":"客户名单受保密约定约束，我不能对外提供。","status":"declined"}],
+    "answer_contains":[]}
+]

@@ -3,6 +3,9 @@ from uuid import UUID
 
 import clarifications as qa
 import chat_history
+import knowledge
+import response_quality
+import model_usage
 
 
 def initialize(data):
@@ -59,6 +62,16 @@ def receive(data, task, turn_id, body, name, reply_to=None):
     proposal = propose(name, body, context, candidates)
     kind = proposal.get("action")
     text = proposal.get("text")
+    if kind == "quote":
+        source = next((item for item in candidates if item["id"] == proposal.get("id")), None)
+        try:
+            scope = knowledge.task_scope(data,task)
+            checked = response_quality.inspect(data,scope,body,source["fact"],daily_budget=None,
+                previous=knowledge.facts(data,scope),evidence_only=True) if source else None
+        except (ValueError, model_usage.BudgetExceeded):
+            checked = None
+        if checked is None or response_quality.answer_status(checked) != "answered":
+            kind, text = "handoff", f"现有资料还不能回答这个问题，我已转给{name}。"
     with qa.database(data) as db:
         db.execute("BEGIN IMMEDIATE")
         state = db.execute("SELECT json_extract(status,'$.state') FROM tasks WHERE id=?", (task,)).fetchone()
