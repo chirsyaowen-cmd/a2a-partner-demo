@@ -30,6 +30,7 @@ function draft() {
   return drafts.get(selected);
 }
 function selectRoom(key) {
+  window.closeShortlist?.();
   selected = key;
   localStorage.setItem("invitation-room", key);
   el("sidebar").classList.remove("open");
@@ -61,6 +62,7 @@ async function load() {
   updateRoleButton();
   render();
   window.refreshDiscovery?.();
+  window.syncShortlistView?.();
 }
 function updateRoleButton() {
   const labels = {investor: "投资人", founder: "创业者"};
@@ -72,6 +74,8 @@ function updateRoleButton() {
   const founder = snapshot.participant_role === "founder";
   el("find-investors").hidden = !founder;
   el("open-discovery").hidden = !snapshot.participant_role;
+  el("open-shortlist").hidden = !snapshot.participant_role;
+  el("open-shortlist").textContent = founder ? "投资人名单" : "项目名单";
   if (!founder && el("investor-dialog").open) el("investor-dialog").close();
   el("edit-bp").hidden = !founder;
   el("edit-bp").textContent = snapshot.bp ? "我的 BP" : "上传 BP";
@@ -234,6 +238,7 @@ function screeningPanel(panel, person, introduction) {
 function showProject(id) {
   editingProject = snapshot.projects.find(project => project.project_id === id);
   const project = editingProject;
+  el("project-shortlist").hidden = !project;
   el("bp-project").value = project?.project_id || "new";
   el("bp-form").reset();
   el("bp-notice").textContent = "";
@@ -278,6 +283,10 @@ el("edit-bp").onclick = () => {
   el("bp-dialog").showModal();
 };
 el("bp-project").onchange = () => showProject(el("bp-project").value);
+el("project-shortlist").onclick = () => {
+  el("bp-dialog").close();
+  window.openShortlist("project:" + editingProject.project_id);
+};
 el("close-bp").onclick = () => el("bp-dialog").close();
 el("bp-dialog").oncancel = event => {
   if (savingProject) event.preventDefault();
@@ -322,8 +331,7 @@ el("answer-intro").onclick = () => changeIntro("answer", {
 });
 el("confirm-intro").onclick = async () => {
   const id = await changeIntro("confirm", {introduction: el("intro-text").value});
-  if (id)
-    await window.openIntake("project:" + id, true);
+  if (id) el("project-shortlist").click();
 };
 
 el("bp-form").onsubmit = async event => {
@@ -346,7 +354,7 @@ el("bp-form").onsubmit = async event => {
     }
     return {id: response.headers.get("X-Project-Id"), message: "已根据 BP 生成介绍草稿。"};
   }, "正在读取 PDF 并生成介绍…");
-  if (id) await window.openIntake("project:" + id, true);
+  if (id) el("project-shortlist").click();
 };
 el("edit-role").onclick = () => {
   const form = el("role-form");
@@ -417,7 +425,7 @@ el("role-form").onsubmit = async event => {
     render();
     el("role-dialog").close();
     await load().catch(e => notice(e.message, true));
-    if (role === "investor") await window.openIntake("investor", true);
+    window.openShortlist();
   } catch {
     el("role-notice").textContent = "未能确认保存结果，请重试。";
   } finally {
@@ -474,7 +482,7 @@ el("preference-form").onsubmit = async event => {
     el("preference-dialog").close();
     render();
     notice("已记住投资偏好。");
-    await window.openIntake("investor", true);
+    window.openShortlist("investor");
   } catch (error) {
     el("preference-notice").textContent = error.message;
     await load().catch(e => notice(e.message, true));

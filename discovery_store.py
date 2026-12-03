@@ -35,6 +35,11 @@ def initialize(data):
             CREATE TABLE IF NOT EXISTS discovery_mandates (
                 scope TEXT PRIMARY KEY, answers TEXT NOT NULL, shared TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS shortlists (
+                scope TEXT PRIMARY KEY, required TEXT NOT NULL, priorities TEXT NOT NULL,
+                manual TEXT NOT NULL, revision INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS directory_project_info (scope TEXT PRIMARY KEY, info TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS discovery_directory (
                 id TEXT PRIMARY KEY, card TEXT NOT NULL
             );
@@ -79,12 +84,12 @@ def initialize(data):
 
 
 def settings(db, scope=None):
-    sql = """SELECT s.*,m.answers,m.shared FROM discovery_settings s
-             LEFT JOIN discovery_mandates m USING(scope)"""
+    sql = """SELECT s.*,m.answers,m.shared,p.info FROM discovery_settings s
+             LEFT JOIN discovery_mandates m USING(scope) LEFT JOIN directory_project_info p USING(scope)"""
     rows = db.execute(sql + " ORDER BY s.rowid") if scope is None else db.execute(sql + " WHERE scope=?", (scope,))
     return [dict(row, fields=json.loads(row["fields"]), enabled=bool(row["enabled"]),
                  published=bool(row["published"]), answers=json.loads(row["answers"] or "{}"),
-                 shared=json.loads(row["shared"] or "[]")) for row in rows]
+                 shared=json.loads(row["shared"] or "[]"), project_info=json.loads(row["info"] or "{}")) for row in rows]
 
 
 def cards(db):

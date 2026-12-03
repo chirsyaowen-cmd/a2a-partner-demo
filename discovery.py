@@ -21,6 +21,7 @@ from a2a.utils.errors import A2AError
 import discovery_store as state
 import knowledge
 import mandate
+import shortlists
 import model_usage
 
 
@@ -95,6 +96,7 @@ def _check_card(card):
                 name=_text(card.get("name"), 200), url=url.rstrip("/"),
                 summary=_text(card.get("summary", ""), empty=True),
                 fields=_fields(card.get("fields", {})),
+                project_info=shortlists.public_info(card.get("project_info", {})) if kind == "project" else {},
                 funding=mandate.public_details(kind, card.get("funding", {})),
                 revision=revision, active=card["active"],
                 evidence_revision=_text(card.get("evidence_revision", ""), 200, empty=True))
@@ -239,6 +241,15 @@ class Discovery:
             result.append(dict(scope=setting["scope"], text=text))
         return result
 
+    def shortlist(self, scope, change=None):
+        with state.database(self.data) as db:
+            db.execute("BEGIN IMMEDIATE" if change is not None else "BEGIN")
+            self._own_scope(db, scope)
+            settings = state.settings(db, scope)
+            result = shortlists.workspace_list(db, scope, self.identity["id"], settings[0] if settings else {}, change)
+            sync = db.execute("SELECT error,last_sync FROM discovery_sync WHERE id=1").fetchone()
+            return dict(result, configured=bool(self.directory), sync_error=sync["error"], synced=sync["last_sync"] is not None)
+
     def configure(self, scope, payload):
         with state.database(self.data) as db:
             db.execute("BEGIN IMMEDIATE")
@@ -256,6 +267,12 @@ class Discovery:
                 raise ValueError("请填写允许分享的摘要。")
             criteria = _text(payload.get("criteria", current.get("criteria", "")), empty=True)
             fields = _fields(payload.get("fields", current.get("fields", {})))
+            if "project_info" in payload:
+                if scope == "investor":
+                    raise ValueError("只有项目可以公开项目进展。")
+                info = shortlists.public_info(payload["project_info"])
+                db.execute("""INSERT INTO directory_project_info VALUES(?,?)
+                              ON CONFLICT(scope) DO UPDATE SET info=excluded.info""", (scope, state.dump(info)))
             db.execute("""
                 INSERT INTO discovery_settings VALUES(?,?,?,?,?,?)
                 ON CONFLICT(scope) DO UPDATE SET enabled=excluded.enabled,published=excluded.published,
@@ -293,6 +310,9 @@ class Discovery:
                     ]) if active else state.digest(["unpublished", setting["enabled"]]))
 
         if active and setting["published"]:
+            info = setting.get("project_info", {})
+            if project and any(info.values()):
+                card["project_info"] = info
             details = {key: setting["answers"][key] for key in setting["shared"]}
             if details:
                 card["funding"] = details
@@ -309,6 +329,7 @@ class Discovery:
                     desired[row["id"]] = dict(old, active=False, summary="", fields=_fields({}),
                                               evidence_revision=state.digest(["unpublished", False]))
                     desired[row["id"]].pop("funding", None)
+                    desired[row["id"]].pop("project_info", None)
                     del desired[row["id"]]["revision"]
             for entry_id, value in desired.items():
                 row = db.execute("SELECT card FROM discovery_publication WHERE id=?", (entry_id,)).fetchone()

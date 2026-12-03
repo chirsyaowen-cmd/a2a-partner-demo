@@ -167,3 +167,28 @@ dialog .controls { justify-content:flex-end; margin-top:12px; }
 #intake-status { color:var(--quiet); margin-top:8px; }
 #intake-panel .discovery-card-head { align-items:center; }
 #edit-intake { margin-top:10px; }
+
+#shortlist { flex:1; overflow:auto; min-width:0; padding:clamp(16px,3vw,36px); background:#fff; }
+.list-header,.list-candidate-head,.list-actions,.list-priorities li,.list-arrows { display:flex; align-items:center; gap:10px; }
+.list-header { justify-content:space-between; padding-bottom:16px; border-bottom:1px solid var(--edge); }
+#list-project-label { display:block; margin-top:6px; color:var(--quiet); }
+#list-project { max-width:100%; }
+#shortlist select { border:1px solid var(--edge); border-radius:6px; padding:5px 8px; background:#fff; font-size:13px; }
+#list-notice:not(:empty),#list-body { margin-top:16px; }
+.list-question { min-width:0; padding:14px 0 18px; margin:0; border:0; }
+.list-question legend { font-weight:650; font-size:17px; }
+.list-chips,.list-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.list-chip { border:1px solid var(--edge); border-radius:18px; padding:6px 12px; background:#fff; font-size:14px; }
+.list-chip[aria-pressed=true] { border-color:var(--forest); background:#e6f1e9; color:var(--forest); font-weight:600; }
+.list-question select,.list-priorities { margin-top:10px; }
+.list-priorities,.list-ranked { padding:0; list-style:none; }
+.list-priorities li { justify-content:space-between; max-width:480px; padding:5px 0; }
+.list-arrows { gap:4px; margin-left:auto; }
+.list-arrows button { padding:4px 9px; }
+.list-brief,.list-group,.list-empty { margin-top:12px; }
+.list-candidate { padding:16px 0; border-top:1px solid var(--edge); }
+.list-candidate h3 { font-size:16px; overflow-wrap:anywhere; }
+.list-place { font-weight:650; color:var(--forest); min-width:1.4em; font-variant-numeric:tabular-nums; }
+.list-reason { margin:7px 0; }
+.list-candidate details,.list-group>summary { color:var(--quiet); cursor:pointer; font-size:13px; }
+.list-candidate details p { margin-top:4px; overflow-wrap:anywhere; }

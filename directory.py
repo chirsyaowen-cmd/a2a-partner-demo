@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 import mandate
+import shortlists
 import uvicorn
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -110,7 +111,7 @@ def validate_card(value: object, entry_id: str) -> dict:
         raise ValueError("卡片必须是 JSON 对象。")
     required = {"id", "owner_id", "kind", "project_id", "name", "url", "summary",
                 "fields", "revision", "active", "evidence_revision"}
-    if set(value) - {"funding"} != required:
+    if set(value) - {"funding", "project_info"} != required:
         raise ValueError("卡片字段不符合目录 schema。")
     card = dict(value)
     if card["id"] != entry_id:
@@ -154,6 +155,10 @@ def validate_card(value: object, entry_id: str) -> dict:
             raise ValueError(f"fields.{field} 每项须为 1 至 {MAX_FIELD_VALUE} 字。")
         normalized_fields[field] = [item.strip() for item in values]
     card["fields"] = normalized_fields
+    if "project_info" in card:
+        if card["kind"] != "project" or not card["active"]:
+            raise ValueError("只有公开项目可列出项目名称与进展。")
+        card["project_info"] = shortlists.public_info(card["project_info"])
     if "funding" in card:
         card["funding"] = mandate.public_details(card["kind"], card["funding"])
         if not card["active"] and card["funding"]:

@@ -34,6 +34,12 @@
     get("discovery-support-label").textContent = scope === "investor" ? "可以提供的帮助" : "希望获得的帮助";
     get("discovery-summary").value = item.summary || "";
     get("discovery-criteria").value = item.criteria || "";
+    get("directory-project-info").hidden = !scope.startsWith("project:");
+    get("directory-project-title").value = item.project_info?.title || "";
+    const progress = item.project_info?.progress || [];
+    const boxes = [...document.querySelectorAll("[name=directory-progress]")];
+    for (const box of boxes) box.checked = progress.includes(box.value);
+    get("directory-other-progress").value = progress.filter(v => !boxes.some(box => box.value === v)).join("、");
     get("discovery-enabled").checked = Boolean(item.enabled);
     get("discovery-published").checked = Boolean(item.published);
     for (const field of fields) {
@@ -232,17 +238,15 @@
     if (dialog.open && dirty && savedScope === scope)
       for (const key of fields) get("discovery-" + key).value = (answers[key] || []).join("，");
   };
-  function startIfNeeded() {
-    if (dialog.open && currentScope() && !currentScope().intake_confirmed) window.openIntake(scope);
-  }
   get("open-discovery").onclick = async () => {
-    message(""); dialog.showModal(); await refresh(true); startIfNeeded();
+    message(""); dialog.showModal(); await refresh(true);
   };
+  get("discovery-shortlist").onclick = () => { dialog.close(); window.openShortlist(scope); };
   get("close-discovery").onclick = () => dialog.close();
   dialog.onclose = () => { dirty = false; editing = false; };
   get("discovery-scope").onchange = () => {
     if (dirty && !confirm("切换范围会放弃尚未保存的设置，继续吗？")) { get("discovery-scope").value = scope; return; }
-    scope = get("discovery-scope").value; dirty = false; editing = false; render(); startIfNeeded();
+    scope = get("discovery-scope").value; dirty = false; editing = false; render();
   };
   get("discovery-form").oninput = () => { dirty = true; };
   get("discovery-form").onsubmit = async event => {
@@ -250,6 +254,11 @@
     const payload = {scope, enabled:get("discovery-enabled").checked, published:get("discovery-published").checked,
       summary:get("discovery-summary").value.trim(), criteria:get("discovery-criteria").value.trim(),
       fields:Object.fromEntries(fields.map(field => [field, get("discovery-" + field).value.split(/[,，、\n]/).map(x => x.trim()).filter(Boolean)]))};
+    if (scope.startsWith("project:")) payload.project_info = {
+      title:get("directory-project-title").value.trim(),
+      progress:[...Array.from(document.querySelectorAll("[name=directory-progress]:checked"), box => box.value),
+                ...get("directory-other-progress").value.split(/[,，、\n]/).map(x => x.trim()).filter(Boolean)]
+    };
     const button = event.submitter; button.disabled = true;
     dirty = false;
     if (!await operate("discovery-configure", payload)) dirty = true;
