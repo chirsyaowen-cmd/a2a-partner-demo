@@ -6,7 +6,7 @@
 <script src="/assets/workspace.js" defer></script>
 </head>
 <body>
-<header class="top"><div class="top-inner"><a class="brand" href="/"><i class="brandmark" aria-hidden="true"></i>合伙人来信</a><div class="identity"><i aria-hidden="true"></i><span id="owner">我的工作台</span><button type="button" class="quiet" id="edit-role" aria-haspopup="dialog" aria-controls="role-dialog" disabled>选择身份</button></div></div></header>
+<header class="top"><div class="top-inner"><a class="brand" href="/"><i class="brandmark" aria-hidden="true"></i>合伙人来信</a><div class="identity"><i aria-hidden="true"></i><span id="owner">我的工作台</span><button type="button" class="quiet" id="edit-preference" aria-haspopup="dialog" aria-controls="preference-dialog" hidden>投资偏好</button><button type="button" class="quiet" id="edit-role" aria-haspopup="dialog" aria-controls="role-dialog" disabled>选择身份</button></div></div></header>
 <main class="workspace">
 <aside class="sidebar" id="sidebar"><div class="side-head"><h1>邀约会话</h1><button id="new" class="solid">＋ 新邀约</button></div>
 <div class="filters" role="group" aria-label="筛选会话"><button data-filter="all" aria-pressed="true">全部</button><button data-filter="inbox">收到的</button><button data-filter="sent">发出的</button></div>
@@ -27,6 +27,17 @@
 <p id="role-notice" role="status"></p>
 <div class="controls"><button type="button" class="action" id="cancel-role">取消</button><button type="submit" class="solid" id="save-role">保存</button></div>
 </form></dialog>
+<dialog id="preference-dialog" aria-labelledby="preference-title">
+<form id="preference-form">
+<h2 id="preference-title">投资偏好</h2>
+<label for="preference-text" id="preference-label">你想看什么样的项目？</label>
+<textarea id="preference-text" maxlength="2000" rows="4" required placeholder="例如：看种子轮工业 AI，至少有一家付费试点，有制造业客户优先"></textarea>
+<p id="preference-notice" role="status"></p>
+<div class="controls">
+<button type="button" class="action" id="cancel-preference">取消</button>
+<button type="button" class="quiet" id="revise-preference" hidden>返回修改</button>
+<button type="submit" class="solid" id="submit-preference">核对偏好</button>
+</div></form></dialog>
 <dialog id="conversation"><form id="conversation-form">
 <h2 id="dialog-title">确认授权记忆</h2><p id="dialog-question"></p>
 <fieldset id="memory-fields"><legend>允许以后转述的内容</legend>

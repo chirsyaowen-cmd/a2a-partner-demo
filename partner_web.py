@@ -63,6 +63,9 @@ def workspace(config, port):
         db.execute("""CREATE TABLE IF NOT EXISTS profile (
             id INTEGER PRIMARY KEY CHECK (id = 1), participant_role TEXT NOT NULL
         )""")
+        db.execute("""CREATE TABLE IF NOT EXISTS investor_memory (
+            id INTEGER PRIMARY KEY CHECK (id = 1), preference TEXT NOT NULL
+        )""")
 
     with closing(sqlite3.connect(outbox)) as db, db:
         db.execute("""CREATE TABLE IF NOT EXISTS sent (
@@ -144,9 +147,12 @@ def workspace(config, port):
             with closing(sqlite3.connect(pref_path)) as db:
                 saved = preferences(db, "demo")
         with closing(sqlite3.connect(profile)) as db:
-            row = db.execute("SELECT participant_role FROM profile WHERE id = 1").fetchone()
+            row = db.execute("""SELECT participant_role, preference FROM profile
+                LEFT JOIN investor_memory ON investor_memory.id = profile.id AND participant_role = 'investor'
+                WHERE profile.id = 1""").fetchone()
         return JSONResponse(dict(name=config.name, peer=config.peer_name, sent=sent, inbox=inbox,
                                  participant_role=row[0] if row else None,
+                                 investor_preference=row[1] if row else None,
                                  conditions="，".join(f"{LABELS[k]}：{saved[k]}" for k in LABELS if k in saved)))
 
     async def action(request):
@@ -164,6 +170,22 @@ def workspace(config, port):
                         ON CONFLICT(id) DO UPDATE SET participant_role = excluded.participant_role""",
                         (participant_role,))
                 return JSONResponse({"participant_role": participant_role})
+            if op == "confirm-investor-preference":
+                preference = clarifications.clean(payload.get("preference"))
+                if "previous" not in payload:
+                    raise ValueError("请先查看当前偏好。")
+                with closing(sqlite3.connect(profile)) as db, db:
+                    db.execute("BEGIN IMMEDIATE")
+                    role = db.execute("SELECT participant_role FROM profile WHERE id = 1").fetchone()
+                    if role != ("investor",):
+                        return JSONResponse({"error": "请先选择投资人身份。"}, 403)
+                    row = db.execute("SELECT preference FROM investor_memory WHERE id = 1").fetchone()
+                    current = row[0] if row else None
+                    if current != preference and current != payload["previous"]:
+                        return JSONResponse({"error": "投资偏好已更新，请重新打开并核对。"}, 409)
+                    db.execute("""INSERT INTO investor_memory (id, preference) VALUES (1, ?)
+                        ON CONFLICT(id) DO UPDATE SET preference = excluded.preference""", (preference,))
+                return JSONResponse({"investor_preference": preference})
             key = str(UUID(str(payload.get("id", ""))))
             if op == "say":
                 msg_id = str(UUID(str(payload.get("qid", ""))))
