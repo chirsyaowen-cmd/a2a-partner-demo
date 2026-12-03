@@ -1,6 +1,7 @@
 """本人的澄清答复与获准复用的答复。同一邀约中的历史消息始终保留。"""
 import business_plan
 import chat_history
+import projects
 import calendar
 import json
 import logging
@@ -40,18 +41,28 @@ def database(data):
 def initialize(data):
     business_plan.initialize(data)
     with database(data) as db:
-        db.executescript("""
-            CREATE TABLE IF NOT EXISTS questions (
-                task TEXT NOT NULL, id TEXT NOT NULL, question TEXT NOT NULL,
-                answer TEXT, author TEXT NOT NULL DEFAULT 'handoff', consent TEXT,
-                PRIMARY KEY(task,id)
-            );
-            CREATE TABLE IF NOT EXISTS answer_memory (
-                id TEXT PRIMARY KEY, project TEXT NOT NULL, topic TEXT NOT NULL,
-                question TEXT NOT NULL, fact TEXT NOT NULL, expires_on TEXT,
-                UNIQUE(project,topic)
-            );
-        """)
+        db.execute("BEGIN IMMEDIATE")
+        projects.initialize(db)
+        db.execute("""CREATE TABLE IF NOT EXISTS questions (
+            task TEXT NOT NULL, id TEXT NOT NULL, question TEXT NOT NULL,
+            answer TEXT, author TEXT NOT NULL DEFAULT 'handoff', consent TEXT,
+            PRIMARY KEY(task,id)
+        )""")
+        legacy = any(row["name"] == "project" for row in db.execute("PRAGMA table_info(answer_memory)"))
+        if legacy:
+            db.execute("ALTER TABLE answer_memory RENAME TO old_answer_memory")
+        db.execute("""CREATE TABLE IF NOT EXISTS answer_memory (
+            id TEXT PRIMARY KEY, scope TEXT NOT NULL, scope_id TEXT NOT NULL,
+            topic TEXT NOT NULL, question TEXT NOT NULL, fact TEXT NOT NULL, expires_on TEXT,
+            CHECK ((scope='general' AND scope_id='') OR (scope IN ('invitation','project') AND scope_id<>'')),
+            UNIQUE(scope,scope_id,topic)
+        )""")
+        if legacy:
+            # 旧版非空的 project 是收件任务号，当时的授权仅限原邀约。
+            db.execute("""INSERT INTO answer_memory(id,scope,scope_id,topic,question,fact,expires_on)
+                SELECT id, CASE WHEN project='' THEN 'general' ELSE 'invitation' END,
+                       project, topic, question, fact, expires_on FROM old_answer_memory ORDER BY rowid""")
+            db.execute("DROP TABLE old_answer_memory")
 
 
 def clean(value, maximum=2000):
@@ -67,7 +78,9 @@ def thread(data, task, *, owner_view=False):
             item = {key: row[key] for key in ("id", "question", "answer", "author")}
             if owner_view and row["consent"]:
                 consent = json.loads(row["consent"])
-                item["memory"] = {key: consent.get(key) for key in ("scope", "fact", "expires_on")}
+                item["memory"] = {key: consent.get(key) for key in ("scope", "project_id", "fact", "expires_on")}
+                if consent.get("scope") == "project" and not consent.get("project_id"):
+                    item["memory"]["scope"] = "invitation"
             items.append(item)
         return items
 
@@ -143,13 +156,18 @@ def draft_memory(question, answer):
 
 def eligible(db, task, day):
     # 项目专属事实优先。过期记录不能进入模型输入或再次被发送。
+    project = projects.for_task(db, task)
+    project_id = project["id"] if project else None
     rows = db.execute("""SELECT id,topic,question,fact,expires_on FROM answer_memory
-        WHERE project IN ('',?) AND (expires_on IS NULL OR expires_on>?)
-        ORDER BY (project=?) DESC, rowid DESC""", (task, day.isoformat(), task))
+        WHERE (scope='general' OR (scope='invitation' AND scope_id=?)
+               OR (scope='project' AND scope_id=?))
+          AND (expires_on IS NULL OR expires_on>?)
+        ORDER BY (scope='project') DESC, (scope='invitation') DESC, rowid DESC""",
+        (task, project_id, day.isoformat()))
     by_topic = {}
     for row in rows:
         by_topic.setdefault(row["topic"], dict(row))
-    return list(by_topic.values()) + business_plan.sources(db)
+    return list(by_topic.values()) + business_plan.sources(db, project_id)
 
 
 def quote(source):
@@ -228,11 +246,17 @@ def save_answer(data, task, question_id, answer, memory=None):
                 raise ValueError("请选择失效日期，或明确选择长期有效。")
             if (expiry and expiry <= start) or (bound and (not expiry or expiry > bound)):
                 raise ValueError("失效日期应晚于今天，并在本人答复限定的期限内。")
-            project = task if memory["scope"] == "project" else ""
-            db.execute("""INSERT INTO answer_memory VALUES(?,?,?,?,?,?)
-                ON CONFLICT(project,topic) DO UPDATE SET id=excluded.id, question=excluded.question,
+            scope_id = ""
+            if memory["scope"] == "project":
+                project = projects.for_task(db, task)
+                if not project or project["id"] != memory.get("project_id"):
+                    raise ValueError("请重新确认这封邀约的所属项目后再保存。")
+                scope_id = project["id"]
+            db.execute("""INSERT INTO answer_memory(id,scope,scope_id,topic,question,fact,expires_on)
+                VALUES(?,?,?,?,?,?,?)
+                ON CONFLICT(scope,scope_id,topic) DO UPDATE SET id=excluded.id, question=excluded.question,
                 fact=excluded.fact, expires_on=excluded.expires_on""",
-                (str(uuid4()),project,topic,row["question"],fact,expiry.isoformat() if expiry else None))
+                (str(uuid4()),memory["scope"],scope_id,topic,row["question"],fact,expiry.isoformat() if expiry else None))
         db.execute("UPDATE questions SET answer=?, author='owner', consent=? WHERE task=? AND id=?",
                    (answer, consent, task, question_id))
         chat_history.append(db, task, "answer:" + question_id, "owner", answer)
