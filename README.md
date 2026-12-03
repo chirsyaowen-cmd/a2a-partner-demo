@@ -69,6 +69,12 @@ curl -X POST http://127.0.0.1:8766/workspace/role \
 
 启用了工作台密码时，命令需加 `-u owner`，再按提示输入密码。身份保存在该工作台的数据目录中，可以重新选择。
 
+## 创业者上传商业计划书
+
+将身份设为「创业者」，点击右上角「上传 BP」。选择带文字层的 PDF，点击「上传并允许引用」。服务端使用 Poppler 的 `pdftotext`，macOS 可运行 `brew install poppler`，Debian 或 Ubuntu 可运行 `apt install poppler-utils`。
+
+支持 10 MB、100 页、32000 字以内的文件。扫描件请先做 OCR。工作台在本机保存提取的文字及页码；再次上传成功后，新版取代旧版。Agent 使用 DeepSeek 从获准资料中选择能直接回答邀约或追问的片段，对方看到的引用带有 BP 页码。切换为投资人后暂停引用，已有对话保留历史回复。
+
 ## 试一次改口
 
 在本目录的 `.env` 填写 `DEEPSEEK_API_KEY=你的密钥`。首次保存或检索会下载约 90 MB 的中文向量模型，之后复用本地缓存。

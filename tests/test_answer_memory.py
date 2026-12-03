@@ -53,6 +53,39 @@ class AnswerMemoryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["state"],"等待答复")
         return next(q for q in row["questions"] if q["id"] == qid)
 
+    async def test_founder_bp_can_answer_from_the_uploaded_page(self):
+        pdf = (Path(__file__).parent / "fixtures/orchard-bp.pdf").read_bytes()
+        upload = "https://b/workspace/bp?name=Orchard.pdf"
+        self.assertEqual((await self.client.post(upload, content=pdf)).status_code, 403)
+        await self.post("b", "role", participant_role="founder")
+        response = await self.client.post(upload, content=pdf)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {"filename": "Orchard.pdf", "pages": 2})
+        invalid = await self.client.post(upload, content=b"%PDF-broken")
+        self.assertEqual(invalid.status_code, 400)
+        owner = (await self.client.get("https://b/workspace")).json()
+        self.assertEqual(owner["bp"], response.json())
+        self.assertNotIn("grape growers", str(owner))
+        self.assertIsNone((await self.client.get("https://a/workspace")).json()["bp"])
+
+        fact = "We monitor soil moisture for grape growers."
+        def model(instructions, payload):
+            records = payload.get("获准记忆", payload.get("可代答记忆", []))
+            match = next((r for r in records if r["fact"] == fact), None)
+            return {"action": "quote", "id": match["id"]} if match else {}
+
+        key = str(uuid4())
+        with patch.object(qa, "model_json", side_effect=model):
+            await self.post("a", "send", id=key, body="你的产品帮助种植户做什么？")
+            await self.post("a", "ask", id=key, qid=str(uuid4()), question="服务哪些种植户？")
+            sent = (await self.client.get("https://a/workspace")).json()["sent"][0]
+            self.assertEqual(sent["reception"][0]["text"], fact + "（BP 第2页）")
+            self.assertEqual(sent["questions"][0]["answer"], fact + "（BP 第2页）")
+            await self.post("b", "role", participant_role="investor")
+            self.assertEqual((await self.client.post(upload, content=pdf)).status_code, 403)
+            self.assertIsNone((await self.client.get("https://b/workspace")).json()["bp"])
+            self.assertEqual((await self.ask(key))["author"], "handoff")
+
     async def test_consent_owner_handoff_scope_and_expiry(self):
         key, task = await self.invite()
         first = await self.ask(key)
