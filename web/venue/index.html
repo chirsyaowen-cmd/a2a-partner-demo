@@ -182,7 +182,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,#viewport:focus-visible
         0% { transform: translateY(-100%); }
         100% { transform: translateY(200%); }
       }
-.meeting-seat{position:absolute;transform:translate(-50%,-50%);border:1px solid transparent;border-radius:12px;background:transparent;padding:0;z-index:2}
+.meeting-seat,#desk-preview{text-decoration:none;color:inherit;cursor:pointer}.meeting-seat{position:absolute;transform:translate(-50%,-50%);border:1px solid transparent;border-radius:12px;background:transparent;padding:0;z-index:2}
 .meeting-seat:hover,.meeting-seat:focus-visible{border-color:#f6ecd4;background:#fff3ce16;box-shadow:0 0 0 2px #68795855}
 .portrait-badge{
   display:inline-block;width:1em;height:1em;flex:none;overflow:hidden;border-radius:50%;
@@ -237,7 +237,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,#viewport:focus-visible
 .desk-sign{position:absolute;bottom:0;left:50%;transform:translateX(-50%);display:block;white-space:nowrap;border:1px solid #536858;background:#fff8e4;color:#314c3b;box-shadow:0 2px 0 #45584140;border-radius:4px;padding:2px 6px;font:700 clamp(10px,1vw,13px)/1.2 system-ui}
 .occupied .desk-sign::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:#41976a;margin-right:4px}
 #desk-preview{position:fixed;z-index:8;margin:0;width:min(310px,calc(100vw - 16px));padding:12px 15px;text-align:left;color:#e2eaf0;cursor:pointer;overflow:hidden}
-.preview-head,.chat-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.preview-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .preview-head{font-size:11px;letter-spacing:.08em;color:#bdcbd8}.preview-pair{display:grid;gap:8px;margin:10px 0}
 .preview-pair .desk-area{gap:10px}
 .preview-pair .avatar-wrap{display:flex;font-size:36px}
@@ -250,18 +250,9 @@ button:focus-visible,a:focus-visible,input:focus-visible,#viewport:focus-visible
 #preview-text{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;border-top:1px solid #2b3b46;padding-top:8px;color:#c5d0ce;font-size:12px;line-height:1.55}
 #desk-preview .status-badge{color:#a1afae;background:#192222;border-color:#354847;font-size:10px;padding:2px 6px}
 #desk-preview.occupied .status-badge{color:#9adbc3}
-.popup,#chat{color:#283e32;background:var(--paper);border:1px solid #798773;border-radius:13px;box-shadow:0 12px 44px #1e322b42}
+.popup{color:#283e32;background:var(--paper);border:1px solid #798773;border-radius:13px;box-shadow:0 12px 44px #1e322b42}
 .popup{position:fixed;inset:auto var(--right) auto auto;top:calc(var(--top) + 47px);margin:0;padding:13px}
 .credits{display:flex;gap:12px}.credits a{color:#42624e;font-size:12px}
-#chat{width:min(490px,calc(100vw - 26px));max-height:82dvh;padding:0;overflow:hidden}
-#chat::backdrop{background:#152a2394}
-.chat-head{background:#263c36;color:#f6f2df;padding:16px 19px}.chat-head small{color:#c5d5c1}
-.chat-head h2{font-size:18px;margin-top:4px;overflow-wrap:anywhere}.close{align-self:flex-start;background:#39534a;color:white;border:0;border-radius:6px;width:30px;height:30px;font:20px/1 sans-serif}
-#chat-lines{max-height:58dvh;overflow:auto;list-style:none;padding:15px;margin:0;display:flex;flex-direction:column;gap:12px}
-#chat-lines:empty{display:none}.turn{max-width:87%;align-self:flex-start}.turn.investor{align-self:flex-end}
-.turn p{margin:3px 0;background:#e5eddf;border:1px solid #cedbc7;padding:8px 11px;border-radius:2px 10px 10px;white-space:pre-wrap;overflow-wrap:anywhere}
-.turn.investor p{background:#f0e6d4;border-color:#ddceb8;border-radius:10px 2px 10px 10px}.turn strong,.turn time{font-size:11px;color:#536451}
-#chat-empty{margin:0;padding:32px 20px;font-size:14px}
 @media(max-width:550px){.desk-sign{font-size:10px;padding:2px 4px}.plaque{padding:7px 10px}.plaque h1{font-size:14px}.workbench{font-size:13px;padding:0 8px}}
 @media(prefers-reduced-motion:reduce){#desk-preview *,#desk-preview *::after{animation:none!important}}
 </style>
@@ -287,7 +278,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,#viewport:focus-visible
     <button type="button" id="minus" aria-label="缩小地图">−</button><output id="scale" aria-live="polite">100%</output>
     <button type="button" id="plus" aria-label="放大地图">+</button><button type="button" id="fit">全景</button>
   </div>
-  <button type="button" id="desk-preview" class="office-room employee" hidden>
+  <a id="desk-preview" class="office-room employee" hidden>
     <span class="preview-head"><strong id="preview-title"></strong><span class="status-badge" id="preview-status"></span></span>
     <span class="preview-main"><span id="preview-pair" class="preview-pair"></span><span class="desk-furniture" aria-hidden="true"><span class="monitor">
         <span class="monitor-screen"><span class="monitor-screen-inner"></span></span>
@@ -296,11 +287,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,#viewport:focus-visible
       </span>
       <span class="desk-surface"></span></span></span>
     <span id="preview-text"></span>
-  </button>
-  <dialog id="chat" aria-labelledby="chat-title">
-    <div class="chat-head"><div><small id="chat-table"></small><h2 id="chat-title"></h2></div><button class="close" id="chat-close" type="button" aria-label="返回会场">×</button></div>
-    <ol id="chat-lines" aria-label="双方代理已交换的消息"></ol><p id="chat-empty"></p>
-  </dialog>
+  </a>
   <div id="options" class="popup" popover role="dialog" aria-label="会场设置">
     <button type="button" id="stage-toggle" aria-pressed="false">暂停舞台演示</button>
     <div class="credits"><a id="venue-source" href="./index.html" download="venue.html">页面源码</a><a id="venue-license" href="./COPYING.txt">开源许可</a><a href="https://github.com/JittoJoseph/TinyFloor">TinyFloor</a><a href="https://github.com/jamesxu81/openclaw-dashboard">工位卡源码</a></div>
@@ -1127,14 +1114,13 @@ function drawMeetingTables(ctx,tile){
 
 const byId=id=>document.getElementById(id);
 const viewport=byId("viewport"),surface=byId("surface"),plane=byId("plane");
-const preview=byId("desk-preview"),dialog=byId("chat");
-const chatPrototype=location.hash==="#chat-preview" &&
-  (location.protocol==="file:" || location.pathname.endsWith("/web/venue/index.html"));
+const preview=byId("desk-preview");
 const connected=location.protocol!=="file:" && (location.pathname==="/" || location.pathname.startsWith("/assets/venue/"));
+const chatPrototype=!connected;
 const slots=Array(4).fill(null),buttons=[];
 const roles={founder:"创业者",investor:"投资人"};
-let dataState=connected?"loading":"offline",hovered=null,opened=null,openedRoom=null;
-let closeTimer=null,pollTimer=null,fetching=false,renderedChat="";
+let dataState=connected?"loading":"offline",hovered=null;
+let closeTimer=null,pollTimer=null,fetching=false;
 const zoomLevels=[1,1.4,2,2.8];let zoomIndex=0;
 function element(tag,cls,text){
   const el=document.createElement(tag);if(cls)el.className=cls;if(text!==undefined)el.textContent=text;return el;
@@ -1283,13 +1269,12 @@ reduceMotion.addEventListener("change",e=>{stagePaused=e.matches;syncStage();});
 
 function makeSeats(){
   desks.forEach((_,i)=>{
-    const button=element("button","meeting-seat");button.type="button";button.setAttribute("aria-haspopup","dialog");
+    const button=element("a","meeting-seat");button.href=deskURL(i);
     button.append(portrait(i,"founder"),portrait(i,"investor"),element("span","desk-sign","洽谈 "+numberOf(i)));
     button.addEventListener("pointerenter",e=>{if(e.pointerType!=="touch")showPreview(i);});
     button.addEventListener("pointerleave",scheduleHide);
     button.addEventListener("focus",()=>showPreview(i));
     button.addEventListener("blur",scheduleHide);
-    button.addEventListener("click",()=>openChat(i));
     plane.append(button);buttons.push(button);
   });
 }
@@ -1302,6 +1287,7 @@ function deskPerson(i,role,room){
   wrap.append(avatar,info);return wrap;
 }
 function fillPreview(i){
+  preview.href=deskURL(i);
   const room=slots[i];
   preview.classList.toggle("occupied",Boolean(room));
   byId("preview-title").textContent="洽谈 "+numberOf(i);
@@ -1318,57 +1304,33 @@ function placePreview(){
   preview.style.top=Math.max(8,Math.min(innerHeight-p.height-8,top>=8?top:below))+"px";
 }
 function showPreview(i){
-  if(dialog.open)return;
   clearTimeout(closeTimer);hovered=i;fillPreview(i);preview.hidden=false;placePreview();
 }
 function hidePreview(){clearTimeout(closeTimer);hovered=null;preview.hidden=true;}
 function scheduleHide(){clearTimeout(closeTimer);closeTimer=setTimeout(hidePreview,200);}
-function renderChat(){
-  if(opened===null)return;
-  const room=slots[opened];
-  if((room?.id||null)!==openedRoom){dialog.close();return;}
-  const signature=JSON.stringify([room,dataState]);
-  if(signature===renderedChat)return;
-  renderedChat=signature;
-  byId("chat-table").textContent="洽谈 "+numberOf(opened)+" · "+describe(room);
-  byId("chat-title").textContent=room?nameOf(room,"founder")+" × "+nameOf(room,"investor"):"创业者代理 × 投资人代理";
-  const list=byId("chat-lines"),atBottom=list.scrollHeight-list.clientHeight-list.scrollTop<8;
-  const messages=room?.messages||[];
-  byId("chat-empty").hidden=messages.length>0;
-  byId("chat-empty").textContent=emptyText();
-  list.replaceChildren(...messages.map(message=>{
-    const li=element("li","turn "+message.role);
-    const meta=element("strong","",nameOf(room,message.role)+" · "+roles[message.role]+"代理");
-    li.append(meta,element("p","",message.text));
-    if(message.at){
-      const date=new Date(message.at);
-      if(!Number.isNaN(date.valueOf()))li.append(element("time","",date.toLocaleString("zh-CN")));
-    }
-    return li;
-  }));
-  if(atBottom)list.scrollTop=list.scrollHeight;
+function deskURL(i){
+  const room=slots[i];
+  const target=new URL(connected ? "/assets/venue/chat.html" : "./chat.html", location.href);
+  target.searchParams.set("desk", String(i+1));
+  target.searchParams.set("mode", connected ? "live" : "demo");
+  if(connected && room)target.searchParams.set("room",room.id);
+  if(connected && !room && dataState!=="ready")target.searchParams.set("state",dataState);
+  return target.href;
 }
-function openChat(i){
-  if(chatPrototype && i===0){location.href="../../docs/会话样稿.html";return;}
-  hidePreview();opened=i;openedRoom=slots[i]?.id||null;renderedChat="";
-  dialog.showModal();renderChat();
-}
-dialog.addEventListener("close",()=>{const last=opened;opened=null;openedRoom=null;
-  if(last!==null)buttons[last].focus({preventScroll:true});hidePreview();});
-dialog.addEventListener("click",e=>{if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close();}});
-byId("chat-close").onclick=()=>dialog.close();
 preview.addEventListener("pointerenter",()=>clearTimeout(closeTimer));
 preview.addEventListener("pointerleave",scheduleHide);
-preview.onclick=()=>{if(hovered!==null)openChat(hovered);};
+preview.addEventListener("focus",()=>clearTimeout(closeTimer));
+preview.addEventListener("blur",scheduleHide);
 document.addEventListener("keydown",e=>{if(e.key==="Escape")hidePreview();});
 function showState(){
   const total=slots.filter(Boolean).length;
   byId("attendance").textContent=dataState==="ready"?"已接入 "+total+" / 4 桌":emptyStatus();
   buttons.forEach((button,i)=>{
+    button.href=deskURL(i);
     button.classList.toggle("occupied",Boolean(slots[i]));
     button.setAttribute("aria-label","洽谈 "+numberOf(i)+"，"+describe(slots[i])+"，查看两位代理的聊天");
   });
-  if(hovered!==null){fillPreview(hovered);placePreview();}renderChat();
+  if(hovered!==null){fillPreview(hovered);placePreview();}
 }
 async function refresh(){
   if(!connected||fetching||document.hidden)return;

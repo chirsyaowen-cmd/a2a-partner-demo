@@ -67,7 +67,12 @@ async function load() {
   snapshot = latest;
   if (selected === undefined || (selected.startsWith("agent/") && !active())) {
     const rooms = allRooms();
-    const saved = localStorage.getItem("invitation-room");
+    const requested = selected === undefined && new URLSearchParams(location.search).get("room");
+    const saved = requested || localStorage.getItem("invitation-room");
+    if (requested && !rooms.some(r => r.key === requested)) {
+      location.replace("/");
+      return;
+    }
     selected = rooms.some(r => r.key === saved) ? saved :
       (rooms.find(r => r.state === "等待答复") || rooms[0])?.key || "new";
   }
