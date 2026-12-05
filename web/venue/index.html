@@ -1128,6 +1128,8 @@ function drawMeetingTables(ctx,tile){
 const byId=id=>document.getElementById(id);
 const viewport=byId("viewport"),surface=byId("surface"),plane=byId("plane");
 const preview=byId("desk-preview"),dialog=byId("chat");
+const chatPrototype=location.hash==="#chat-preview" &&
+  (location.protocol==="file:" || location.pathname.endsWith("/web/venue/index.html"));
 const connected=location.protocol!=="file:" && (location.pathname==="/" || location.pathname.startsWith("/assets/venue/"));
 const slots=Array(4).fill(null),buttons=[];
 const roles={founder:"创业者",investor:"投资人"};
@@ -1347,6 +1349,7 @@ function renderChat(){
   if(atBottom)list.scrollTop=list.scrollHeight;
 }
 function openChat(i){
+  if(chatPrototype && i===0){location.href="../../docs/会话样稿.html";return;}
   hidePreview();opened=i;openedRoom=slots[i]?.id||null;renderedChat="";
   dialog.showModal();renderChat();
 }
@@ -1416,6 +1419,12 @@ document.addEventListener("visibilitychange",()=>{clearTimeout(pollTimer);if(!do
 if(connected){
   byId("workbench-link").hidden=false;byId("venue-source").href="/assets/venue/index.html";
   byId("venue-license").href="/assets/venue/COPYING.txt";
+}
+if(chatPrototype){
+  byId("floor").querySelector("h1").textContent="林间创业路演日 · 样稿";
+  dataState="ready";
+  slots[0]={id:"sample",founder:"拾页工作室",investor:"栖木资本",source:"洽谈样稿",status:"会谈中",
+    messages:[{role:"investor",text:"想再核实，亲手改写故事的家庭为什么更常回来？"}]};
 }
 makeSeats();makeAudience();drawCampus(byId("world"));layoutMap(false);drawSlide();syncStage();showState();refresh();
 </script>

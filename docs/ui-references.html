@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>融资工作台 · UI 参考选图</title>
+<style>
+  :root { color-scheme: light; font: 16px/1.6 system-ui, -apple-system, "PingFang SC", sans-serif; color: #202720; background: #f6f5ef }
+  * { box-sizing: border-box }
+  body { max-width: 1580px; margin: 0 auto; padding: 28px clamp(16px, 3.6vw, 64px) 72px }
+  header { border-bottom: 1px solid #bbbeb2; padding-bottom: 18px }
+  h1 { font-size: clamp(27px, 4vw, 46px); line-height: 1.15; letter-spacing: -.04em; margin: .3em 0 }
+  header p, section > p, h2 { margin: 0 }
+  h2 { font-size: clamp(21px, 2.6vw, 30px); letter-spacing: -.03em; margin-top: 34px }
+  figure { margin: 0 }
+  .pair { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,320px),1fr)); gap: 16px; margin-top: 14px }
+  article h3 { margin: 8px 5px 3px; font-size: 18px }
+  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 14px }
+  article { padding: 10px 10px 15px; border: 1px solid #c6c9bc; border-radius: 12px; background: #fff }
+  article:has(input:checked) { outline: 2px solid #396348; outline-offset: -1px }
+  .preview { display: grid; place-items: center; width: 100%; padding: 0; border: 0; border-radius: 6px; background: #e8eae3; cursor: zoom-in; overflow: hidden }
+  .preview img { width: 100%; aspect-ratio: 1.72; object-fit: contain }
+  label { display: flex; align-items: center; gap: .65em; margin: 13px 5px 6px; cursor: pointer; font-weight: 700 }
+  input { accent-color: #396348; width: 18px; height: 18px; margin: 0; flex: none }
+  article p, article footer { margin: 6px 5px; font-size: 14px }
+  footer { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: baseline }
+  a { color: #315e40; text-underline-offset: 3px }
+  section > p, small { color: #555d52 }
+  output { display: block; margin-top: 22px; padding: 12px 16px; border-radius: 8px; background: #e7eddf }
+  dialog { width: min(96vw, 1500px); max-height: 94vh; border: 0; background: #fbfbf8; border-radius: 10px; padding: 14px }
+  dialog::backdrop { background: #131912c9 }
+  dialog header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 10px }
+  dialog img { display: block; width: 100%; max-height: 78vh; object-fit: contain; margin-top: 12px }
+  dialog button { padding: 4px 14px; cursor: pointer }
+  @media(max-width:880px) { .grid { grid-template-columns: repeat(2,minmax(0,1fr)) } }
+  @media(max-width:580px) { .grid { grid-template-columns: 1fr } }
+</style>
+<header>
+  <h1>融资工作台 · UI 参考</h1>
+  <p>已按你的选择搭配：C 做会场，2 做聊天，1 看证据，3 管授权和待办。点截图可以放大。</p>
+</header>
+<main>
+  <section aria-labelledby="venues"><h2 id="venues">C 的两种会场</h2>
+    <p>同样是点桌子看对话，一种突出座位关系，一种突出角色的动作。</p>
+    <div class="pair">
+      <article>
+        <a class="preview" href="https://cdn.prod.website-files.com/602a043c2c042218db3b0851/611e7242c7e21d6da8ea266f_Floorplan_1.webp" target="_blank" rel="noreferrer" aria-label="放大Remo画面"><img src="https://cdn.prod.website-files.com/602a043c2c042218db3b0851/611e7242c7e21d6da8ea266f_Floorplan_1.webp" alt="Remo 官方画面" loading="lazy"></a>
+        <h3>路演会场 · 每桌一场会谈</h3><p>Remo 用桌子划分真人会谈。借它的座位表达：一桌两位 Agent，桌签写项目和当前问题。</p>
+        <footer><small>Remo</small><a href="https://remo.co/floor-plans" target="_blank" rel="noreferrer">看会场布局 ↗</a></footer>
+      </article>
+      <article>
+        <a class="preview" href="https://raw.githubusercontent.com/alminisl/agent-office/main/docs/office.gif" target="_blank" rel="noreferrer" aria-label="放大Agent Office画面"><img src="https://raw.githubusercontent.com/alminisl/agent-office/main/docs/office.gif" alt="Agent Office 官方画面" loading="lazy"></a>
+        <h3>像素办公室 · 角色入席</h3><p>作者提供虚构团队的浏览器演示。可以借角色入席和头顶气泡表现两位 Agent 刚开始对话。</p>
+        <footer><small>Agent Office</small><a href="https://alminisl.github.io/agent-office/demo/" target="_blank" rel="noreferrer">进入可操作演示 ↗</a></footer>
+      </article>
+    </div>
+  </section>
+  <section aria-labelledby="actions"><h2 id="actions">聊天里的证据和参与者</h2>
+    <div class="pair">
+      <article>
+        <a class="preview" href="https://storage.googleapis.com/gweb-uniblog-publish-prod/images/Citations_-_Light.width-1200.format-webp.webp" target="_blank" rel="noreferrer" aria-label="放大NotebookLM画面"><img src="https://storage.googleapis.com/gweb-uniblog-publish-prod/images/Citations_-_Light.width-1200.format-webp.webp" alt="NotebookLM 官方画面" loading="lazy"></a>
+        <h3>看证据 · 跳到支持这句话的原文</h3><p>点击聊天中的引用，打开对应段落。投资人可以边读竞品对照，边核实判断依据。</p>
+        <footer><small>NotebookLM</small><a href="https://blog.google/innovation-and-ai/products/notebooklm-goes-global-support-for-websites-slides-fact-check/" target="_blank" rel="noreferrer">官方带图介绍 ↗</a></footer>
+      </article>
+      <article>
+        <a class="preview" href="https://landing-staging.lobehub.com/img/hub/blog/assetsd3cae44cba0d3f57df6440b46246e5e7.webp" target="_blank" rel="noreferrer" aria-label="放大LobeHub Agent Groups画面"><img src="https://landing-staging.lobehub.com/img/hub/blog/assetsd3cae44cba0d3f57df6440b46246e5e7.webp" alt="LobeHub Agent Groups 官方画面" loading="lazy"></a>
+        <h3>读对话 · 始终看得出谁在说话</h3><p>参考群成员和当前会话的关系。旁听时区分创业者与投资人，私聊时明确只有自己和自己的 Agent。</p>
+        <footer><small>LobeHub Agent Groups</small><a href="https://lobehub.com/docs/usage/agent/agent-team" target="_blank" rel="noreferrer">官方带图说明 ↗</a></footer>
+      </article>
+    </div>
+    <p style="margin-top:14px">管理可参考 Paperclip 的审批卡。一条请求对应一个决定，点回原会话就能了解上下文。<a target="_blank" rel="noreferrer" href="https://docs.paperclip.ing/guides/day-to-day/approvals/">查看官方审批界面 ↗</a></p>
+  </section>
+
+  <section aria-labelledby="overview"><h2 id="overview">首页怎么展示多组会话？</h2>
+    <p>想象一组正在等授权，另一组刚得到回答。你希望观众先看见什么？</p>
+    <div class="grid" id="home-options">
+      <article>
+        <a class="preview" target="_blank" rel="noreferrer" href="https://vibekanban.com/images/feature-parallel-agents.png" aria-label="放大 Vibe Kanban 官方界面图">
+          <img src="https://vibekanban.com/images/feature-parallel-agents.png" alt="Vibe Kanban 官方界面图"></a>
+        <label><input type="radio" name="home" value="A"><span>A · 按进度排卡</span></label>
+        <p>每对占一张卡，按「正在沟通」「等我授权」「建议见面」排列。适合一眼找出谁在等你。</p><footer><small>Vibe Kanban</small><a target="_blank" rel="noreferrer" href="https://vibekanban.com/">官方展示 ↗</a></footer>
+      </article>
+      <article>
+        <a class="preview" target="_blank" rel="noreferrer" href="https://raw.githubusercontent.com/stablyai/orca/main/docs/assets/readme-hero.jpg" aria-label="放大 Orca 官方界面图">
+          <img src="https://raw.githubusercontent.com/stablyai/orca/main/docs/assets/readme-hero.jpg" alt="Orca 官方界面图"></a>
+        <label><input type="radio" name="home" value="B"><span>B · 并排看正在聊什么</span></label>
+        <p>每组露出最新的一问一答。一边等创始人授权，另一边继续追问，观众可以同时看到。</p><footer><small>Orca</small><a target="_blank" rel="noreferrer" href="https://orca.dev/">官方展示 ↗</a></footer>
+      </article>
+      <article>
+        <a class="preview" target="_blank" rel="noreferrer" href="https://raw.githubusercontent.com/jamesxu81/openclaw-dashboard/main/docs/screenshots/office.png" aria-label="放大 Mission Control Board 官方界面图">
+          <img src="https://raw.githubusercontent.com/jamesxu81/openclaw-dashboard/main/docs/screenshots/office.png" alt="Mission Control Board 官方界面图"></a>
+        <label><input type="radio" name="home" value="C" checked><span>C · 用空间表示相遇</span></label>
+        <p>参考虚拟办公室，把每组人放到一张圆桌。点桌子旁听双方，点自己的头像私聊。</p><footer><small>Mission Control Board</small><a target="_blank" rel="noreferrer" href="https://github.com/jamesxu81/openclaw-dashboard#-office--live-agent-visualisation">官方展示 ↗</a></footer>
+      </article>
+    </div>
+  </section>
+  <section aria-labelledby="detail"><h2 id="detail">聊天、证据和管理怎么搭配？</h2>
+    <p>可以多选。点桌子旁听双方，点自己的头像私聊。在消息上打开证据，从收件箱处理授权。</p>
+    <div class="grid" id="detail-options">
+      <article>
+        <a class="preview" target="_blank" rel="noreferrer" href="https://paseo.sh/hero-mockup.png" aria-label="放大 Paseo 官方界面图">
+          <img src="https://paseo.sh/hero-mockup.png" alt="Paseo 官方界面图"></a>
+        <label><input type="checkbox" name="detail" value="1" checked><span>1 · 对话和证据并排</span></label>
+        <p>中间保留原话，旁边打开数据或竞品来源。观众可以对照是哪条证据推动了判断变化。</p><footer><small>Paseo</small><a target="_blank" rel="noreferrer" href="https://paseo.sh/">官方展示 ↗</a></footer>
+      </article>
+      <article>
+        <a class="preview" target="_blank" rel="noreferrer" href="https://t3.codes/_astro/app-desktop.BHuzLVLF.webp" aria-label="放大 T3 Code 官方界面图">
+          <img src="https://t3.codes/_astro/app-desktop.BHuzLVLF.webp" alt="T3 Code 官方界面图"></a>
+        <label><input type="checkbox" name="detail" value="2" checked><span>2 · 沿着聊天记录展开</span></label>
+        <p>保留一条连贯的对话，把查创始人、查公司、查竞品的进展收在对应消息下面。</p><footer><small>T3 Code</small><a target="_blank" rel="noreferrer" href="https://t3.codes/">官方展示 ↗</a></footer>
+      </article>
+      <article>
+        <a class="preview" target="_blank" rel="noreferrer" href="https://cdn.prod.website-files.com/65c81e88c254bb0f97633a71/69cb92c2e5c865d9ed460b6e_inbox.png" aria-label="放大 LangSmith Fleet 官方界面图">
+          <img src="https://cdn.prod.website-files.com/65c81e88c254bb0f97633a71/69cb92c2e5c865d9ed460b6e_inbox.png" alt="LangSmith Fleet 官方界面图"></a>
+        <label><input type="checkbox" name="detail" value="3" checked><span>3 · 先处理需要本人的事</span></label>
+        <p>进入私聊先看到待处理请求：谁在问、想拿到哪项数据、我这次允许分享多少。</p><footer><small>LangSmith Fleet</small><a target="_blank" rel="noreferrer" href="https://www.langchain.com/blog/introducing-langsmith-fleet">官方展示 ↗</a></footer>
+      </article>
+    </div>
+  </section>
+  <output id="selection" aria-live="polite">我的选择　首页 C　／　聊天、证据与管理 1 + 2 + 3</output>
+</main>
+<dialog id="viewer" aria-labelledby="viewer-title">
+  <header><strong id="viewer-title"></strong><button type="button" id="close">关闭</button></header>
+  <img id="large" alt="">
+</dialog>
+<script>
+const viewer = document.getElementById('viewer');
+for (const preview of document.querySelectorAll('.preview')) {
+  preview.onclick = event => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || !viewer.showModal) return;
+    event.preventDefault();
+    const title = preview.querySelector('img').alt;
+    document.getElementById('viewer-title').textContent = title;
+    const large = document.getElementById('large');
+    large.src = preview.href;
+    large.alt = title;
+    viewer.showModal();
+  };
+}
+function updateSelection() {
+  const choice = group => Array.from(document.querySelectorAll('input[name="' + group + '"]:checked'), input => input.value).join(' + ') || '待选';
+  document.getElementById('selection').textContent = '我的选择　首页 ' + choice('home') + '　／　聊天、证据与管理 ' + choice('detail');
+}
+document.addEventListener('change', updateSelection);
+window.addEventListener('pageshow', updateSelection);
+document.getElementById('close').onclick = () => viewer.close();
+viewer.onclick = event => { if (event.target === viewer) viewer.close(); };
+</script>
+</html>
