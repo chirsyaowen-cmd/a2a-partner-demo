@@ -3,6 +3,9 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>合伙人来信</title><link rel="stylesheet" href="/assets/style.css">
+<link rel="stylesheet" href="/assets/chat-motion.css">
+<script src="/assets/chat-motion.js" defer></script>
+<script src="/assets/research-progress.js" defer></script>
 <script src="/assets/workspace.js" defer></script>
 <script src="/assets/discovery.js" defer></script>
 <script src="/assets/intake.js" defer></script>
@@ -20,11 +23,16 @@
 </section>
 <section class="chat" id="chat-pane" aria-label="当前会话">
 <div class="chat-head"><div class="room-heading"><button class="mobile-list" id="show-list" aria-label="选择会话">☰</button><div><div class="title-line"><h2 id="room-title">邀约群聊</h2><span class="status" id="room-state" hidden></span></div><div id="members" class="members"></div>
-<button type="button" class="quiet" id="edit-project" aria-haspopup="dialog" hidden>选择所属项目</button></div></div><button class="quiet" id="reload" title="同步最新消息">刷新</button></div>
+<button type="button" class="quiet" id="edit-project" aria-haspopup="dialog" hidden>选择所属项目</button></div></div><div id="room-agent"></div><button class="quiet" id="reload" title="同步最新消息">刷新</button></div>
 <div class="feed" id="feed" role="log" aria-label="聊天消息"></div>
 <div class="composer"><div id="tools" class="tools"></div>
 <form id="form"><label id="target" for="body">消息</label><textarea id="body" maxlength="2000" rows="2" placeholder="输入消息…" required></textarea><div class="form-foot"><span id="notice" role="status" aria-live="polite"></span><button id="submit" class="solid">发送 ↗</button></div></form></div>
 </section></main>
+<dialog id="research-name-dialog" aria-labelledby="research-name-title"><form id="research-name-form">
+<h2 id="research-name-title">查哪个项目？</h2><label>对外公开的公司或产品全名<input id="research-name" maxlength="100" required></label>
+<p>这个名称将用于当前项目的联网检索。</p>
+<div class="controls"><button type="button" class="quiet" id="research-name-cancel">取消</button><button class="solid">进入私聊</button></div>
+</form></dialog>
 <dialog id="investor-dialog" aria-labelledby="investor-heading">
 <h2 id="investor-heading">找投资人</h2>
 <form id="investor-form">

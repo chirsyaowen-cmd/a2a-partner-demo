@@ -2,6 +2,7 @@
 import contextvars
 import json
 import sqlite3
+import time
 from contextlib import contextmanager, closing
 from datetime import datetime
 from uuid import uuid4
@@ -26,16 +27,28 @@ def initialize(data):
             reserved INTEGER NOT NULL, input_tokens INTEGER, output_tokens INTEGER,
             state TEXT NOT NULL, budgeted INTEGER NOT NULL DEFAULT 1)''')
         db.execute('BEGIN IMMEDIATE')
-        if 'budgeted' not in {row[1] for row in db.execute('PRAGMA table_info(model_usage)')}:
+        columns = {row[1] for row in db.execute('PRAGMA table_info(model_usage)')}
+        if 'budgeted' not in columns:
             db.execute('ALTER TABLE model_usage ADD COLUMN budgeted INTEGER NOT NULL DEFAULT 1')
+        if 'failure' not in columns:
+            db.execute("ALTER TABLE model_usage ADD COLUMN failure TEXT NOT NULL DEFAULT ''")
+
+
+def error_chain(exc):
+    chain = []
+    while exc is not None and exc not in chain:
+        chain.append(exc)
+        exc = exc.__cause__ or exc.__context__
+    return chain
 
 
 @contextmanager
 def context(data, purpose, *, daily_budget=20000):
     initialize(data)
-    token = _current.set((data, purpose, daily_budget))
+    receipt = {}
+    token = _current.set((data, purpose, daily_budget, receipt))
     try:
-        yield
+        yield receipt
     finally:
         _current.reset(token)
 
@@ -44,7 +57,7 @@ def complete(client, **kwargs):
     current = _current.get()
     if current is None:
         return client.chat.completions.create(**kwargs)
-    data, purpose, budget = current
+    data, purpose, budget, receipt = current
     # UTF-8 byte count bounds the text tokens conservatively, with envelope allowance.
     reserved = len(json.dumps(kwargs, ensure_ascii=False).encode()) + 256 + kwargs.get('max_tokens', 450)
     key = str(uuid4())
@@ -55,16 +68,25 @@ def complete(client, **kwargs):
             raise BudgetExceeded('今日模型额度已用完，将在额度恢复后继续。')
         db.execute('INSERT INTO model_usage(id,day,purpose,reserved,input_tokens,output_tokens,state,budgeted) VALUES(?,?,?,?,NULL,NULL,?,?)',
                    (key, day(), purpose, reserved, 'pending', int(budget is not None)))
+    started = time.monotonic()
     try:
         response = client.chat.completions.create(**kwargs)
-    except Exception:
+    except Exception as exc:
+        receipt.update(usage_id=key, elapsed_ms=round((time.monotonic() - started) * 1000))
+        failure = " → ".join(type(cause).__name__ for cause in error_chain(exc))
         with closing(sqlite3.connect(data / 'profile.sqlite', timeout=10)) as db, db:
-            db.execute("UPDATE model_usage SET state='unknown' WHERE id=?", (key,))
+            db.execute("UPDATE model_usage SET state='unknown',failure=? WHERE id=?", (failure, key))
         raise
+    receipt.update(usage_id=key, elapsed_ms=round((time.monotonic() - started) * 1000))
+    response_id = getattr(response, 'id', None)
+    if isinstance(response_id, str) and response_id:
+        receipt["response_id"] = response_id
     usage = getattr(response, 'usage', None)
     incoming = getattr(usage, 'prompt_tokens', None)
     outgoing = getattr(usage, 'completion_tokens', None)
     known = isinstance(incoming, int) and isinstance(outgoing, int)
+    if known:
+        receipt.update(input_tokens=incoming, output_tokens=outgoing)
     with closing(sqlite3.connect(data / 'profile.sqlite', timeout=10)) as db, db:
         db.execute('UPDATE model_usage SET reserved=?,input_tokens=?,output_tokens=?,state=? WHERE id=?',
                    (incoming + outgoing if known else reserved, incoming if known else None,

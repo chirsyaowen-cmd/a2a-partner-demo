@@ -140,6 +140,10 @@ button:focus-visible,a:focus-visible,input:focus-visible,#viewport:focus-visible
 @media(prefers-reduced-motion:reduce){.spectator *, .lamp-beam{animation:none!important}}
 .desk-sign{position:absolute;bottom:0;left:50%;transform:translateX(-50%);display:block;white-space:nowrap;border:1px solid #536858;background:#fff8e4;color:#314c3b;box-shadow:0 2px 0 #45584140;border-radius:4px;padding:2px 6px;font:700 clamp(10px,1vw,13px)/1.2 system-ui}
 .occupied .desk-sign::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:#41976a;margin-right:4px}
+.desk-unread{position:absolute;z-index:1;bottom:94%;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;padding:5px 9px;background:#fffdf5;color:#284a36;border:1px solid #79947e;border-radius:9px;box-shadow:0 2px 4px #23382c24;white-space:nowrap;font:650 clamp(10px,.9vw,13px)/1.35 system-ui}
+.desk-unread::before{content:"";width:7px;height:7px;border-radius:50%;background:#c8543f}
+.desk-unread::after{content:"";position:absolute;left:48%;bottom:-4px;width:6px;height:6px;transform:rotate(45deg);background:#fffdf5;border:solid #79947e;border-width:0 1px 1px 0}
+.desk-unread[hidden]{display:none}
 #desk-preview{
   position:fixed;z-index:8;margin:0;width:min(310px,calc(100vw - 16px));
   padding:13px 15px 12px;background:#fff;color:#232a27;text-align:left;
@@ -1033,6 +1037,13 @@ const preview=byId("desk-preview");
 const connected=location.protocol!=="file:" && (location.pathname==="/" || location.pathname.startsWith("/assets/venue/"));
 const chatPrototype=!connected;
 const slots=Array(4).fill(null),buttons=[];
+const discoveryRoom={id:"desk-one-investor",founder:"禾巡科技",investor:"我的投资人代理",status:"发现创业者",
+  messages:[{role:"investor",text:"我找到了一位值得聊聊的创业者。"}]};
+if(connected)slots[0]=discoveryRoom;
+const researchSeat=2;
+const researchRoom={id:"demo/mech-mind",founder:"梅卡曼德机器人",investor:"演示投资人",status:"联网研究演示",
+  messages:[{role:"investor",text:"点我的头像，私聊查这个项目和竞品的公开资料。"}]};
+slots[researchSeat]=researchRoom;
 const roles={founder:"创业者",investor:"投资人"};
 let dataState=connected?"loading":"offline",hovered=null;
 let closeTimer=null,pollTimer=null,fetching=false;
@@ -1185,7 +1196,12 @@ reduceMotion.addEventListener("change",e=>{stagePaused=e.matches;syncStage();});
 function makeSeats(){
   desks.forEach((_,i)=>{
     const button=element("a","meeting-seat");button.href=deskURL(i);
-    button.append(portrait(i,"founder"),portrait(i,"investor"),element("span","desk-sign","洽谈 "+numberOf(i)));
+    const sign="洽谈 "+numberOf(i)+(i===researchSeat?" · 梅卡曼德":"");
+    button.append(portrait(i,"founder"),portrait(i,"investor"),element("span","desk-sign",sign));
+    if(connected && i===0){
+      const unread=element("span","desk-unread","找到一个创业者");
+      unread.hidden=true;button.append(unread);
+    }
     button.addEventListener("pointerenter",e=>{if(e.pointerType!=="touch")showPreview(i);});
     button.addEventListener("pointerleave",scheduleHide);
     button.addEventListener("focus",()=>showPreview(i));
@@ -1227,8 +1243,13 @@ function hidePreview(){clearTimeout(closeTimer);hovered=null;preview.hidden=true
 function scheduleHide(){clearTimeout(closeTimer);closeTimer=setTimeout(hidePreview,200);}
 function deskURL(i){
   const room=slots[i];
+  if(room===discoveryRoom)return "/venue/desk-1";
   const target=new URL(connected ? "/assets/venue/chat.html" : "./chat.html", location.href);
   target.searchParams.set("desk", String(i+1));
+  if(i===researchSeat){
+    target.searchParams.set("mode","research");
+    return target.href;
+  }
   target.searchParams.set("mode", connected ? "live" : "demo");
   if(connected && room)target.searchParams.set("room",room.id);
   if(connected && !room && dataState!=="ready")target.searchParams.set("state",dataState);
@@ -1240,12 +1261,17 @@ preview.addEventListener("focus",()=>clearTimeout(closeTimer));
 preview.addEventListener("blur",scheduleHide);
 document.addEventListener("keydown",e=>{if(e.key==="Escape")hidePreview();});
 function showState(){
-  const total=slots.filter(Boolean).length;
-  byId("attendance").textContent=dataState==="ready"?"已接入 "+total+" / 4 桌":emptyStatus();
+  const total=slots.filter(room=>room && room!==researchRoom && room!==discoveryRoom).length;
+  byId("attendance").textContent=dataState==="ready"?total+" 桌会谈 · "+(slots.includes(discoveryRoom)?"2":"1")+" 桌演示":emptyStatus();
   buttons.forEach((button,i)=>{
     button.href=deskURL(i);
     button.classList.toggle("occupied",Boolean(slots[i]));
-    button.setAttribute("aria-label","洽谈 "+numberOf(i)+"，"+describe(slots[i])+"，查看两位代理的聊天");
+    button.setAttribute("aria-label","洽谈 "+numberOf(i)+"，"+(i===researchSeat?"梅卡曼德，":"")+describe(slots[i])+"，查看两位代理的聊天");
+    if(connected && i===0){
+      const unread=slots[i]===discoveryRoom && discoveryRoom.unread===true;
+      button.querySelector(".desk-unread").hidden=!unread;
+      if(slots[i]===discoveryRoom)button.setAttribute("aria-label","洽谈 01，"+(unread?"未读，找到一个创业者":"查看投资人代理的推荐"));
+    }
   });
   if(hovered!==null){fillPreview(hovered);placePreview();}
 }
@@ -1255,13 +1281,21 @@ async function refresh(){
   try{
     const response=await fetch("/workspace/venue",{cache:"no-store",signal:AbortSignal.timeout(12000)});
     if(!response.ok)throw Error("无法读取会谈");
-    const {rooms}=await response.json();
+    const {rooms,first_desk}=await response.json();
     if(!Array.isArray(rooms))throw Error("会谈格式无效");
+    discoveryRoom.unread=first_desk?.unread;
+    if(first_desk){
+      discoveryRoom.founder=first_desk.founder+" · "+first_desk.project;
+      slots[0]=discoveryRoom;
+    }
     const remaining=new Map(rooms.map(room=>[room.id,room]));
-    slots.forEach((old,i)=>{slots[i]=remaining.get(old?.id)||null;if(slots[i])remaining.delete(old.id);});
+    slots.forEach((old,i)=>{
+      if((i===0 && first_desk) || i===researchSeat)return;
+      slots[i]=remaining.get(old?.id)||null;if(slots[i])remaining.delete(old.id);
+    });
     for(const room of remaining.values()){const i=slots.indexOf(null);if(i>=0)slots[i]=room;}
     dataState="ready";
-  }catch{slots.fill(null);dataState="error";}
+  }catch{slots.fill(null);slots[0]=discoveryRoom;slots[researchSeat]=researchRoom;dataState="error";}
   finally{fetching=false;showState();if(!document.hidden)pollTimer=setTimeout(refresh,5000);}
 }
 function layoutMap(keepCenter=true){
@@ -1295,6 +1329,7 @@ byId("fit").onclick=()=>{zoomIndex=0;layoutMap(false);};
 window.addEventListener("resize",()=>layoutMap());
 viewport.addEventListener("scroll",placePreview,{passive:true});
 document.addEventListener("visibilitychange",()=>{clearTimeout(pollTimer);if(!document.hidden)refresh();});
+window.addEventListener("pageshow",event=>{if(event.persisted)refresh();});
 if(connected){
   byId("workbench-link").hidden=false;byId("venue-source").href="/assets/venue/index.html";
   byId("venue-license").href="/assets/venue/COPYING.txt";

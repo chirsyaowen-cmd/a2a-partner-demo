@@ -6,7 +6,7 @@ import clarifications as qa
 import model_usage
 
 
-def search_public_web(query):
+def search_public_web(query, *, require_search=False):
     query = qa.clean(query)
     with qa.model_client(45) as client:
         response = model_usage.complete(
@@ -26,7 +26,18 @@ def search_public_web(query):
                 if call.get("type") == "deepseek_web_search"
                 and call.get("kind") in ("search", "deep_search")]
     if not searches:
-        raise ValueError("模型没有执行网页搜索，请换一组关键词重试。")
+        if require_search:
+            # 用户明确要检索时，直接执行一次搜索；不采用模型自行给出的链接。
+            with qa.model_client(30) as client:
+                page = client.post("/v1/tools/search", cast_to=object,
+                                   body={"query": query[:128], "count": 8})
+            results = page.get("results") if isinstance(page, dict) else None
+            if not isinstance(results, list):
+                raise ValueError("搜索接口没有返回可读取的网页列表，请重试。")
+            searches = [{"status": "completed", "sources": [
+                dict(item, published_at=item.get("date")) for item in results if isinstance(item, dict)]}]
+        else:
+            raise ValueError("模型没有执行网页搜索，请换一组关键词重试。")
 
     sources = {}
     for call in searches:
@@ -39,6 +50,17 @@ def search_public_web(query):
                                 "snippet": source.get("snippet") or "",
                                 "site_name": source.get("site_name"), "published_at": source.get("published_at")}
     return list(sources.values())
+
+
+def verify_excerpt(url, quote):
+    """通过同一搜索服务读取原页，核对搜索摘录（忽略排版空白）。"""
+    try:
+        with qa.model_client(15) as client:
+            page = client.post("/v1/tools/fetch", cast_to=object, body={"url": url})
+    except qa.APIError:
+        return False
+    content = page.get("content") if isinstance(page, dict) else None
+    return isinstance(content, str) and "".join(quote.split()) in "".join(content.split())
 
 
 if __name__ == "__main__":

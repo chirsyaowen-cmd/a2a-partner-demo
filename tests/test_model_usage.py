@@ -27,8 +27,10 @@ class ModelUsageTest(unittest.TestCase):
             data = Path(root)
             client = Mock()
             client.chat.completions.create.return_value = SimpleNamespace(usage=SimpleNamespace(prompt_tokens=12, completion_tokens=8))
-            with usage.context(data, 'test', daily_budget=1000):
-                usage.complete(client, messages=[], max_tokens=10)
+            with usage.context(data, 'test', daily_budget=1000) as receipt:
+                with patch("model_usage.time.monotonic", side_effect=[10.0, 12.125]):
+                    usage.complete(client, messages=[], max_tokens=10)
+            self.assertEqual((receipt["elapsed_ms"],receipt["input_tokens"],receipt["output_tokens"]), (2125,12,8))
             self.assertEqual(usage.snapshot(data)['used_tokens'], 20)
             with usage.context(data, 'test', daily_budget=20):
                 with self.assertRaises(usage.BudgetExceeded):
@@ -72,3 +74,20 @@ class ModelUsageTest(unittest.TestCase):
                 db.execute('INSERT INTO model_usage VALUES(?,?,?,?,?,?,?)',('old',usage.day(),'test',50,30,20,'complete'))
             result = usage.snapshot(data)
             self.assertEqual(result['automatic_used_tokens'],50)
+
+    def test_transport_diagnostics_distinguish_dns_from_bad_certificates(self):
+        import socket
+        import ssl
+        import httpx
+        from openai import APIConnectionError
+
+        for cause, label, retryable in [(socket.gaierror("sensitive detail"), "域名解析失败", True),
+                                        (ssl.SSLCertVerificationError("sensitive detail"), "证书校验未通过", False)]:
+            transport = httpx.ConnectError("sensitive detail")
+            transport.__cause__ = cause
+            exc = APIConnectionError(request=httpx.Request("POST", "https://example.invalid"))
+            exc.__cause__ = transport
+            error = clarifications.connection_error(exc)
+            self.assertIn(label, str(error))
+            self.assertNotIn("sensitive detail", str(error))
+            self.assertEqual(error.retryable, retryable)

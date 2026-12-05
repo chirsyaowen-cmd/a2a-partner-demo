@@ -1,0 +1,31 @@
+.message-body:has(.desk-thoughts),.content:has(.desk-thoughts){width:100%}
+.desk-thoughts{margin:2px 0 7px;color:#626965;font-size:13px;line-height:1.55}
+.desk-thoughts summary{list-style:none;display:flex;align-items:center;gap:7px;min-height:27px;cursor:pointer;width:100%;padding:2px 4px 2px 0}
+.desk-thoughts summary::-webkit-details-marker{display:none}
+.desk-thoughts summary::after{content:"";width:6px;height:6px;margin-left:auto;margin-right:4px;border:solid #838a85;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg)}
+.desk-thoughts[open] summary::after{transform:rotate(45deg)}
+.thought-title{font-size:13px;font-weight:540;color:#737975}
+.thought-dots{display:none;gap:3px;align-items:center}
+.in-progress .thought-dots{display:inline-flex}
+.thought-dots i{width:4px;height:4px;border-radius:50%;background:#89968d}
+.desk-thoughts .thought-steps{margin:3px 0 6px 5px;padding:1px 0 1px 13px;border-left:1px solid #d3dcd5;list-style:none}
+.thought-steps li{display:flex;align-items:center;gap:7px;line-height:1.5;min-height:26px}
+.thought-action{flex:none}.thought-target{color:#757c77;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.thought-icon{flex:none;width:13px;height:13px;background:currentColor;opacity:.8;mask:center/contain no-repeat}
+.thought-icon.read{mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.35' stroke-linejoin='round'%3E%3Cpath d='M1.5 3c2.7-.6 4.6-.1 6.5 1.5C9.9 2.9 11.8 2.4 14.5 3v9.3c-2.7-.4-4.8.1-6.5 1.5-1.7-1.4-3.8-1.9-6.5-1.5zM8 4.5v9'/%3E%3C/svg%3E")}
+.thought-icon.model{mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.35' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='1.5' y='2.5' width='13' height='11' rx='2.2'/%3E%3Cpath d='m4 6 2.2 2L4 10m4.4-.2h3'/%3E%3C/svg%3E")}
+.desk-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@property --desk-crest{syntax:"<percentage>";inherits:false;initial-value:-25%}
+@media(prefers-reduced-motion:no-preference){
+ .in-progress .thought-dots i{animation:thought-dot 1.5s ease-in-out infinite}
+ .in-progress .thought-dots i:nth-child(2){animation-delay:.14s}
+ .in-progress .thought-dots i:nth-child(3){animation-delay:.28s}
+ @keyframes thought-dot{0%,60%,100%{opacity:.48;transform:translateY(0)}30%{opacity:1;transform:translateY(-1.5px)}}
+ @supports (background-clip:text){
+  .in-progress .thought-title,.room small.agent-operation{
+   background:linear-gradient(90deg,#828582 calc(var(--desk-crest) - 25%),#777a77 calc(var(--desk-crest) - 18.75%),#595c59 calc(var(--desk-crest) - 12.5%),#393c39 calc(var(--desk-crest) - 6.25%),#303330 var(--desk-crest),#393c39 calc(var(--desk-crest) + 6.25%),#595c59 calc(var(--desk-crest) + 12.5%),#777a77 calc(var(--desk-crest) + 18.75%),#828582 calc(var(--desk-crest) + 25%));
+   background-clip:text;color:transparent;animation:thought-sweep 4s linear var(--sweep-delay,.6s) infinite backwards}
+  @keyframes thought-sweep{0%{--desk-crest:-25%}25%,100%{--desk-crest:150%}}
+ }
+}
+@media(forced-colors:active){.in-progress .thought-title,.room small.agent-operation{background:none;color:CanvasText}.thought-dots i,.thought-icon{background:CanvasText}}
