@@ -14,6 +14,25 @@ class TwoWorkspacesTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.enterContext(patch("reception.propose", return_value={"action":"handoff", "text":"已收到邀约。"}))
 
+    async def test_venue_and_workbench_share_the_instance(self):
+        with tempfile.TemporaryDirectory() as temp:
+            config = Instance("创业者", "投资人", "https://a.example", "https://b.example",
+                              Path(temp), password="pw")
+            app = workspace(config, 8770)
+            async with app.router.lifespan_context(app), httpx.AsyncClient(
+                base_url=config.public_url, transport=httpx.ASGITransport(app=app), auth=("owner", "pw")
+            ) as client:
+                for path in ("/", "/workbench"):
+                    self.assertEqual((await client.get(path, auth=None)).status_code, 401)
+                venue = await client.get("/")
+                self.assertEqual(venue.status_code, 200)
+                self.assertIn("林间创业路演日", venue.text)
+                self.assertIn('href="/workbench"', venue.text)
+                workbench = await client.get("/workbench")
+                self.assertEqual(workbench.status_code, 200)
+                self.assertIn('href="/">返回会场', workbench.text)
+                self.assertEqual((await client.get("/workspace")).json()["name"], config.name)
+
     def test_agenda_quotes_only_delivered_questions(self):
         room = {"body": "想聊聊工厂试点", "reception": [], "questions": [
             {"id": "pilot", "author": "handoff", "answer": None, "question": "仅自己可见的补问"},
