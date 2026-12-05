@@ -106,6 +106,16 @@ python scripts/eval_quality_multiturn.py --env-file .env --output /tmp/quality-m
 
 可以先让林玥填写“只看已经完成真实产线验证的项目”，用“我们有一家工厂的试点意向书，尚未完成产线验证”询问。再把她的偏好改为“有工厂试点意向书也愿意看”，用同一摘要重新询问，比较两次判断。
 
+### 单独试用公开网页搜索
+
+在项目的 `.env` 配好 `DEEPSEEK_API_KEY` 后，可以直接用公开关键词搜索。例如：
+
+```bash
+.venv/bin/python -m public_search "梅卡曼德 纸箱拆垛 产品文档"
+```
+
+程序在本次模型请求的 `tools` 中声明 `deepseek_web_search`，从搜索服务的调用记录提取标题、原始链接、摘要、站点和发布时间。搜索完成但没有匹配网页时返回空列表。其他 Python 模块可直接调用 `public_search.search_public_web(query)`。
+
 ## 打开两个工作台
 
 使用 Python 3.12，先运行 `python3.12 -m venv .venv` 和 `.venv/bin/python -m pip install -r requirements.txt`。分别启动两个进程：
