@@ -86,102 +86,6 @@ button:focus-visible,a:focus-visible,input:focus-visible,#viewport:focus-visible
 .toolstrip button:disabled{opacity:.35;cursor:default}
 .toolstrip output{font-size:11px;font-variant-numeric:tabular-nums}
 #fit{padding:0 9px;margin-left:3px;border-left:1px solid #d7ddca;border-radius:0;font-size:12px}
-/* Office desk components: jamesxu81/openclaw-dashboard (MIT). */
-.office-room {
-        border-radius: 12px;
-        padding: 20px 24px;
-        position: relative;
-        transition: box-shadow .3s;
-      }
-.office-room.employee {
-        border: 2px solid #2a3a4a;
-        background: linear-gradient(135deg, #0a1520 0%, #0d0d0d 100%);
-        box-shadow: 0 0 10px #0003;
-      }
-.desk-area {
-        display: flex;
-        align-items: center;
-        gap: 20px;
-      }
-.avatar-wrap {
-        position: relative;
-        flex-shrink: 0;
-      }
-.status-dot {
-        position: absolute;
-        bottom: 2px; right: 2px;
-        width: 12px; height: 12px;
-        border-radius: 50%;
-        border: 2px solid #0d0d0d;
-        background: #444;
-      }
-.person-info { flex: 1; min-width: 0; }
-.person-name {
-        font-weight: 700;
-        margin-bottom: 2px;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-.person-title { font-size: 11px; color: #555; margin-bottom: 8px; letter-spacing: 1px; }
-.status-badge {
-        display: inline-flex; align-items: center; gap: 4px;
-        font-size: 11px; padding: 2px 8px; border-radius: 10px;
-        background: #1a1a1a; color: #555; border: 1px solid #2a2a2a;
-      }
-.desk-furniture {
-        flex-shrink: 0;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 4px;
-      }
-.monitor {
-        position: relative;
-      }
-.monitor-screen {
-        border-radius: 3px 3px 0 0;
-        background: #0a1a2a;
-        border: 2px solid #2a3a4a;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        overflow: hidden;
-      }
-.employee .monitor-screen { width: 34px; height: 23px; }
-.monitor-screen::after {
-        content: '';
-        position: absolute;
-        width: 100%; height: 30%;
-        background: linear-gradient(transparent, #00e5ff18, transparent);
-        animation: scanline 3s linear infinite;
-      }
-.monitor-screen-inner {
-        width: 80%; height: 70%;
-        background: repeating-linear-gradient(0deg, #001a2a, #001a2a 2px, #002a3a 2px, #002a3a 4px);
-        border-radius: 1px;
-      }
-.monitor-stand {
-        width: 4px; height: 8px;
-        background: #2a3a4a;
-        margin: 0 auto;
-      }
-.monitor-base {
-        border-radius: 2px;
-        background: #2a3a4a;
-      }
-.employee .monitor-base { width: 18px; height: 3px; }
-.desk-surface {
-        height: 4px;
-        border-radius: 2px;
-        margin-top: 4px;
-        background: linear-gradient(90deg, #1a1a1a, #2a2a2a, #1a1a1a);
-      }
-.employee .desk-surface { width: 75px; }
-@keyframes scanline {
-        0% { transform: translateY(-100%); }
-        100% { transform: translateY(200%); }
-      }
 .meeting-seat,#desk-preview{text-decoration:none;color:inherit;cursor:pointer}.meeting-seat{position:absolute;transform:translate(-50%,-50%);border:1px solid transparent;border-radius:12px;background:transparent;padding:0;z-index:2}
 .meeting-seat:hover,.meeting-seat:focus-visible{border-color:#f6ecd4;background:#fff3ce16;box-shadow:0 0 0 2px #68795855}
 .portrait-badge{
@@ -236,20 +140,34 @@ button:focus-visible,a:focus-visible,input:focus-visible,#viewport:focus-visible
 @media(prefers-reduced-motion:reduce){.spectator *, .lamp-beam{animation:none!important}}
 .desk-sign{position:absolute;bottom:0;left:50%;transform:translateX(-50%);display:block;white-space:nowrap;border:1px solid #536858;background:#fff8e4;color:#314c3b;box-shadow:0 2px 0 #45584140;border-radius:4px;padding:2px 6px;font:700 clamp(10px,1vw,13px)/1.2 system-ui}
 .occupied .desk-sign::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:#41976a;margin-right:4px}
-#desk-preview{position:fixed;z-index:8;margin:0;width:min(310px,calc(100vw - 16px));padding:12px 15px;text-align:left;color:#e2eaf0;cursor:pointer;overflow:hidden}
-.preview-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.preview-head{font-size:11px;letter-spacing:.08em;color:#bdcbd8}.preview-pair{display:grid;gap:8px;margin:10px 0}
-.preview-pair .desk-area{gap:10px}
-.preview-pair .avatar-wrap{display:flex;font-size:36px}
-#desk-preview .status-dot{width:9px;height:9px;bottom:-1px;right:0}
-#desk-preview.occupied .status-dot{background:#6db69b}
-.person-info strong,.person-info small{display:block;line-height:1.4}.person-info strong{font-size:14px;color:#e3e8e8}
-.person-info .person-title{color:#8ba1ae;margin:0}
-.monitor-stand,.monitor-base{display:block}
-.preview-main{display:flex;align-items:center;justify-content:space-between;gap:12px}
-#preview-text{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;border-top:1px solid #2b3b46;padding-top:8px;color:#c5d0ce;font-size:12px;line-height:1.55}
-#desk-preview .status-badge{color:#a1afae;background:#192222;border-color:#354847;font-size:10px;padding:2px 6px}
-#desk-preview.occupied .status-badge{color:#9adbc3}
+#desk-preview{
+  position:fixed;z-index:8;margin:0;width:min(310px,calc(100vw - 16px));
+  padding:13px 15px 12px;background:#fff;color:#232a27;text-align:left;
+  border:1px solid #e1e5df;border-radius:6px;box-shadow:0 4px 16px #17251c18;
+}
+.preview-head,.preview-main{display:flex;align-items:center;gap:8px}
+.preview-head{justify-content:space-between;color:#65726c;font-size:12px;line-height:1.5}
+#preview-status{display:inline-flex;align-items:center;gap:5px}
+#preview-status::before{content:"";width:6px;height:6px;border-radius:50%;background:#b5bcb6}
+#desk-preview.occupied #preview-status::before{background:#52765d}
+.preview-main{gap:10px;margin:10px 0 6px}
+#preview-faces{width:42px;height:40px;position:relative;flex:none}
+#preview-faces .portrait-badge{position:absolute;top:0;left:0;font-size:28px;box-shadow:0 0 0 2px #fff}
+#preview-faces .portrait-badge+ .portrait-badge{top:12px;left:14px}
+#preview-name{min-width:0;font-size:15px;font-weight:650;line-height:1.4;overflow-wrap:anywhere}
+/* Miniature desk monitor adapted from jamesxu81/openclaw-dashboard (MIT). */
+.desk-furniture{flex:0 0 48px;margin-left:auto;display:grid;justify-items:center}
+.monitor-screen{position:relative;width:34px;height:23px;overflow:hidden;border:2px solid #334a55;border-radius:3px;background:#0a1a2a}
+.monitor-screen::before{content:"";position:absolute;inset:2px 3px;background:repeating-linear-gradient(0deg,#082631 0 2px,#16424c 2px 4px)}
+.monitor-screen::after{content:"";position:absolute;inset:0 0 auto;height:6px;background:linear-gradient(transparent,#69dedeb0,transparent);animation:scanline 3s linear infinite}
+@keyframes scanline{from{transform:translateY(-6px)}to{transform:translateY(20px)}}
+.monitor-stand,.monitor-base{background:#334a55}
+.monitor-stand{width:4px;height:5px}.monitor-base{width:18px;height:3px;border-radius:1px}
+.desk-surface{margin-top:3px;width:46px;height:2px;background:#b7c3ba}
+#preview-text{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:#546059;font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+#desk-preview:hover{border-color:#aebbb1;box-shadow:0 6px 20px #17251c25}
+#desk-preview:focus-visible{outline:2px solid var(--pine);outline-offset:2px}
+#desk-preview:active{background:#f5f7f4}
 .popup{color:#283e32;background:var(--paper);border:1px solid #798773;border-radius:13px;box-shadow:0 12px 44px #1e322b42}
 .popup{position:fixed;inset:auto var(--right) auto auto;top:calc(var(--top) + 47px);margin:0;padding:13px}
 .credits{display:flex;gap:12px}.credits a{color:#42624e;font-size:12px}
@@ -278,14 +196,11 @@ button:focus-visible,a:focus-visible,input:focus-visible,#viewport:focus-visible
     <button type="button" id="minus" aria-label="缩小地图">−</button><output id="scale" aria-live="polite">100%</output>
     <button type="button" id="plus" aria-label="放大地图">+</button><button type="button" id="fit">全景</button>
   </div>
-  <a id="desk-preview" class="office-room employee" hidden>
-    <span class="preview-head"><strong id="preview-title"></strong><span class="status-badge" id="preview-status"></span></span>
-    <span class="preview-main"><span id="preview-pair" class="preview-pair"></span><span class="desk-furniture" aria-hidden="true"><span class="monitor">
-        <span class="monitor-screen"><span class="monitor-screen-inner"></span></span>
-        <span class="monitor-stand"></span>
-        <span class="monitor-base"></span>
-      </span>
-      <span class="desk-surface"></span></span></span>
+  <a id="desk-preview" hidden>
+    <span class="preview-head"><span id="preview-title"></span><span id="preview-status"></span></span>
+    <span class="preview-main"><span id="preview-faces" aria-hidden="true"></span><strong id="preview-name"></strong>
+      <span class="desk-furniture" aria-hidden="true"><span class="monitor-screen"></span><span class="monitor-stand"></span><span class="monitor-base"></span><span class="desk-surface"></span></span>
+    </span>
     <span id="preview-text"></span>
   </a>
   <div id="options" class="popup" popover role="dialog" aria-label="会场设置">
@@ -1278,22 +1193,24 @@ function makeSeats(){
     plane.append(button);buttons.push(button);
   });
 }
-function nameOf(room,role){return room?.[role] || roles[role]+"代理";}
-function deskPerson(i,role,room){
-  const wrap=element("span","desk-area"),avatar=element("span","avatar-wrap");
-  avatar.append(portrait(i,role),element("i","status-dot"));
-  const info=element("span","person-info");
-  info.append(element("strong","person-name",nameOf(room,role)),element("small","person-title",room?roles[role]+"代理":"席位待关联"));
-  wrap.append(avatar,info);return wrap;
-}
 function fillPreview(i){
   preview.href=deskURL(i);
   const room=slots[i];
   preview.classList.toggle("occupied",Boolean(room));
   byId("preview-title").textContent="洽谈 "+numberOf(i);
   byId("preview-status").textContent=describe(room);
-  byId("preview-pair").replaceChildren(deskPerson(i,"founder",room),deskPerson(i,"investor",room));
-  byId("preview-text").textContent=room?.messages.at(-1)?.text || emptyText();
+  byId("preview-faces").replaceChildren(portrait(i,"founder"),portrait(i,"investor"));
+  byId("preview-name").textContent=room ? room.founder+" × "+room.investor : "创业者代理 × 投资人代理";
+  let last=room?.messages.at(-1);
+  if(chatPrototype && room?.id==="sample"){
+    try{
+      const saved=JSON.parse(localStorage.getItem("linjian-chat-prototype-v2"));
+      const posted=Array.isArray(saved?.table) && saved.table.at(-1);
+      if(posted?.who==="self" && typeof posted.text==="string")last={role:"self",text:posted.text};
+    }catch{}
+  }
+  const speaker=last && (last.role==="self" ? "我" : roles[last.role] && roles[last.role]+"代理");
+  byId("preview-text").textContent=last ? (speaker ? speaker+"：" : "")+last.text : emptyText();
 }
 function placePreview(){
   if(hovered===null || preview.hidden)return;
@@ -1386,7 +1303,7 @@ if(chatPrototype){
   byId("floor").querySelector("h1").textContent="林间创业路演日 · 样稿";
   dataState="ready";
   slots[0]={id:"sample",founder:"拾页工作室",investor:"栖木资本",source:"洽谈样稿",status:"会谈中",
-    messages:[{role:"investor",text:"想再核实，亲手改写故事的家庭为什么更常回来？"}]};
+    messages:[{role:"investor",text:"值得继续聊。我想当面确认：是改写让人回来，还是这些家庭本来就更爱讲故事？"}]};
 }
 makeSeats();makeAudience();drawCampus(byId("world"));layoutMap(false);drawSlide();syncStage();showState();refresh();
 </script>
