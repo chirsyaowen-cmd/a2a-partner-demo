@@ -155,6 +155,7 @@
     const line = node("div", "", "list-candidate-head");
     if (eligible) line.append(node("span", String(i+1), "list-place"));
     line.append(node("h3", row.name));
+    if (scope === "investor") line.append(researchAvatar("card/" + row.id));
     if (eligible && data.eligible.length > 1) line.append(arrows(row.name, i, data.eligible.length, step => {
       const previous = data.eligible.map(item => item.id);
       save({manual:move(previous, i, step), previous});

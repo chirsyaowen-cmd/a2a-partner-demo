@@ -206,3 +206,9 @@ dialog .controls { justify-content:flex-end; margin-top:12px; }
 .approval-card h3 { margin:.4rem 0 .8rem; font-size:1rem; }
 .approval-card label, #pilot-form label { display:grid; gap:.3rem; }
 .approval-card textarea { width:100%; box-sizing:border-box; }
+.research-avatar { display:inline-flex; align-items:center; gap:.35rem; }
+.research-avatar .avatar { width:1.7rem; height:1.7rem; font-size:.75rem; }
+.message .research-avatar { padding:0; font-size:0; align-self:flex-start; }
+.research-report h4 { margin:1rem 0 .3rem; }
+.research-report a { color:var(--forest); text-underline-offset:.18em; font-size:.88rem; }
+.research-report p { margin:.35rem 0 0; }

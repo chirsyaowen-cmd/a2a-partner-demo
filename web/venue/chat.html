@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>消息 · 林间路演</title>
+<link rel="stylesheet" href="../chat-motion.css">
 <style>
 :root{--founder:url("data:image/jpeg;base64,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");--investor:url("data:image/jpeg;base64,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");--pine:#294a3c;--ink:#232a27;--muted:#65726c;--edge:#e1e5df;--soft:#f5f7f4;--green:#e0eddf;--paper:#fdfefb;color-scheme:light;font:15px/1.54 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink)}
 *{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:#fff}button,textarea,a{font:inherit}button{cursor:pointer;border:0;background:transparent;color:inherit}button:focus-visible,a:focus-visible,textarea:focus-visible{outline:2px solid #467258;outline-offset:2px}button:disabled{opacity:.47;cursor:default}a{color:var(--pine);text-decoration:none}
@@ -47,12 +48,18 @@
 .panel{width:min(32%,350px);min-width:246px;border-left:1px solid var(--edge);background:#fafbf7;padding:calc(var(--head-height) + 19px) 19px 19px;overflow:auto}.panel header{display:flex;align-items:center;justify-content:space-between}.panel h2{font-size:17px;margin:0}.panel h3{font-size:15px;margin:19px 0 7px}.panel p{font-size:14px}.panel table{font-size:14px;width:100%;border-collapse:collapse}.panel td,.panel th{text-align:left;padding:7px 1px;border-bottom:1px solid var(--edge)}.panel th:last-child,.panel td:last-child{text-align:right}.panel .meta{font-size:12px}.empty{text-align:center;margin:12vh auto;color:var(--muted)}.empty h2{font-size:18px;color:var(--ink)}.empty p{font-size:14px}.shade{display:none}
 @media(max-width:760px){.nav-dock{display:contents}.nav-handle,.sidebar{display:none}.mobile-nav{display:inline-flex}.app{--head-height:64px}.head{gap:7px}.list-head h2,.head h1{font-size:16px}.head .pair,.head>.avatar{display:none}.head .end{gap:0}.app.nav-open .sidebar{display:flex;position:absolute;inset:0 auto 0 0;z-index:8;width:min(80vw,290px)}.app.nav-open .shade{display:block;position:absolute;inset:0;z-index:7;background:#17251c50}.panel{position:absolute;bottom:0;left:0;padding:19px;width:100%;max-height:66dvh;z-index:6;box-shadow:0 -5px 28px #22332926;border-radius:14px 14px 0 0;border:1px solid var(--edge)}.message-body{max-width:80%}.line{gap:7px}.reply{display:none}}
 .venue-home{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:34px;padding:4px 9px;border-radius:6px;color:var(--muted);font-size:13px;white-space:nowrap}.venue-home:hover,.venue-home:focus-visible{background:var(--soft);color:var(--pine)}.venue-home:active{background:#e6ece6}.venue-home svg{width:16px;height:16px}.room-heading{min-width:0}.room-heading h1{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.example-link{display:inline-block;margin-top:10px;text-decoration:underline}
+.research-bubble strong{display:block}.research-bubble p{margin:.18em 0}.research-bubble strong:not(:first-child){margin-top:.85em}
+#research-source blockquote{margin:1em 0;padding-left:.8em;border-left:2px solid var(--pine);white-space:pre-wrap}
+#research-source a,.research-access{color:var(--pine);text-decoration:underline;text-underline-offset:3px}
+.avatar[data-private]:hover{box-shadow:0 0 0 2px var(--pine)}
+.handoff-action{display:block;margin-top:9px}
+.room-unread{margin-left:auto;flex:none;min-width:19px;height:19px;padding:0 5px;border-radius:10px;background:#ad4039;color:white;font:650 12px/19px system-ui;text-align:center}
 </style></head><body>
 <div class="app" id="app"><div class="nav-dock" id="nav-dock">
 <button type="button" class="nav-handle" id="nav-handle" aria-label="打开会话列表" aria-controls="sidebar" aria-expanded="false"><span aria-hidden="true">›</span></button>
 <aside class="sidebar" id="sidebar" inert><header class="list-head"><h2>消息</h2></header><nav class="rooms" aria-label="会话列表">
 <button class="room" data-room="table" aria-current="true"><span class="pair" aria-hidden="true"><i class="avatar"></i><i class="avatar investor"></i></span><span class="room-info"><strong>拾页工作室 × 栖木资本</strong><small id="table-preview">洽谈 01</small></span></button>
-<button class="room" data-room="private" aria-current="false"><span class="single"><i class="avatar investor"></i></span><span class="room-info"><strong>我的代理</strong><small id="private-preview">仅自己可见</small></span></button>
+<button class="room" data-room="private" aria-current="false"><span class="single"><i class="avatar investor"></i></span><span class="room-info"><strong>我的代理</strong><small id="private-preview">仅自己可见</small></span><span class="room-unread" id="private-unread" aria-label="1 条未读" hidden>1</span></button>
 </nav><footer>林间路演 · 本机交互样稿</footer></aside></div><button id="shade" class="shade" aria-label="收起会话列表"></button>
 <main class="chat"><header class="head"><button class="tool mobile-nav" id="list-button" aria-label="打开会话列表" aria-controls="sidebar" aria-expanded="false">☰</button><span id="head-face" class="pair" aria-hidden="true"><i class="avatar"></i><i class="avatar investor"></i></span><div class="room-heading"><h1 id="heading">拾页工作室 × 栖木资本</h1><p id="subtitle">洽谈 01 · 双方代理与你</p></div><div class="end"><a class="venue-home" id="venue-home" href="./index.html#chat-preview" aria-label="返回会场"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 5 6-2 6 3 6-2v15l-6 2-6-3-6 2zM9 3v15m6-12v15"/></svg><span>会场</span></a><button class="tool" id="more" aria-label="更多会话操作" aria-expanded="false">•••</button></div>
 <div class="menu" id="menu" hidden><button id="tasks">待我处理</button><button id="scenario">预览待入席</button></div></header>
@@ -62,15 +69,22 @@
 <aside class="panel" id="panel" hidden><header><h2 id="panel-title" tabindex="-1"></h2><button class="tool" id="close" aria-label="关闭侧栏">×</button></header>
 <section id="cohort" hidden><p class="meta">本桌已获授权 · 匿名汇总</p><h3>首次改写与第 30 天回访</h3><table><thead><tr><th>首次使用</th><th>回访 / 样本</th></tr></thead><tbody><tr><td>亲手改写</td><td>40 / 100</td></tr><tr><td>直接用成品</td><td>12 / 100</td></tr></tbody></table><p class="meta">来源：拾页工作室模拟行为数据。分享范围仅限本桌。</p></section>
 <section id="rival" hidden><p class="meta">我的代理 · 仅自己可见</p><h3>绘本屋 · 示例产品说明</h3><p>“家长可以替换故事中的角色，并逐页调整情节。”</p><p class="meta">虚构摘录，用于演示竞品检索。</p></section>
+<section id="research-source" hidden></section>
 <section id="pending" hidden><p id="task-copy"></p><button class="send" id="accept">接受邀约</button></section></aside></div></main></div>
+<script src="../chat-motion.js"></script>
+<script src="../research-progress.js"></script>
+<script src="./desk-research.js"></script>
+<script src="./desk-handoff.js"></script>
 <script>
 'use strict';
 const el=id=>document.getElementById(id);
 const desktopHover=matchMedia('(min-width:761px) and (any-hover:hover)');
 const dock=el('nav-dock');
 let hideNavTimer;
+let notificationNavOpen=false;
 function setNav(open, returnFocus=false){
  clearTimeout(hideNavTimer);
+ if(!open)notificationNavOpen=false;
  if(returnFocus && el('sidebar').contains(document.activeElement)){
   const trigger=el('nav-handle').getClientRects().length ? el('nav-handle') : el('list-button');
   trigger.focus({preventScroll:true});
@@ -83,7 +97,7 @@ dock.addEventListener('pointerenter',e=>{
  if(desktopHover.matches && e.pointerType==='mouse')setNav(true);
 });
 dock.addEventListener('pointerleave',e=>{
- if(desktopHover.matches && e.pointerType==='mouse' && !el('sidebar').matches(':focus-within')){
+ if(!notificationNavOpen && desktopHover.matches && e.pointerType==='mouse' && !el('sidebar').matches(':focus-within')){
   hideNavTimer=setTimeout(()=>setNav(false),180);
  }
 });
@@ -104,13 +118,16 @@ document.addEventListener('pointerdown',e=>{
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape' && el('app').classList.contains('nav-open'))setNav(false,true);
 });
-desktopHover.addEventListener('change',()=>setNav(false,true));
+desktopHover.addEventListener('change',()=>{if(!notificationNavOpen)setNav(false,true);});
 const params=new URLSearchParams(location.search);
 const desk=/^[1-4]$/.test(params.get('desk')) ? Number(params.get('desk')) : 1;
 const tableLabel='洽谈 '+String(desk).padStart(2,'0');
 const tableName=document.querySelector('[data-room="table"] strong');
-const live=params.get('mode')==='live';
+const researchTable=desk===3 && (params.get('mode')==='research' || !params.has('room'));
+const live=params.get('mode')==='live' && !researchTable;
 document.title=tableLabel+' · 林间路演';
+const replyOutput=new ChatReplyOutput(el("log"));
+const thoughtLog=new ChatThoughtLog();
 if(live){
   el('venue-home').href='/';
   const example=el('empty').querySelector('a');
@@ -133,10 +150,12 @@ if(live){
       try{
         const res=await fetch('/workspace/venue',{cache:'no-store'});
         if(!res.ok)throw new Error();
-        const {rooms}=await res.json();
-        if(!roomId && params.has('state') && rooms[desk-1]){
+        const {rooms,first_desk}=await res.json();
+        const liveDesks=first_desk?[2,4]:[1,2,4];
+        const seatRoom=rooms[liveDesks.indexOf(desk)];
+        if(!roomId && params.has('state') && seatRoom){
           const next=new URL(location.href);
-          next.searchParams.set('room',rooms[desk-1].id);
+          next.searchParams.set('room',seatRoom.id);
           next.searchParams.delete('state');
           location.replace(next);return;
         }
@@ -149,16 +168,28 @@ if(live){
         }else{
           el('heading').textContent=match.founder+' × '+match.investor;
           el('subtitle').textContent=tableLabel+' · '+match.status;el('empty').hidden=true;
-          const items=match.messages.map(m=>{
+          const items=match.messages.map((m,i)=>{
             const line=document.createElement('li');line.className='line';
-            const face=document.createElement('i');face.className='avatar '+(m.role==='investor'?'investor':'');
+            const ownAgent=m.role==='investor' && match.research_context;
+            const face=document.createElement(ownAgent?'a':'i');face.className='avatar '+(m.role==='investor'?'investor':'');
+            if(ownAgent){
+              face.href='/workbench?'+new URLSearchParams({research:match.research_context});
+              face.title='私聊我的 Agent，查当前项目';face.setAttribute('aria-label',face.title);
+            }
             const body=document.createElement('div');body.className='message-body';
             const by=document.createElement('div');by.className='author';by.textContent=match[m.role]+' · '+(m.role==='investor'?'投资人':'创业者')+'代理';
-            const bubble=document.createElement('div');bubble.className='bubble';bubble.textContent=m.text;
+            const bubble=document.createElement('div');bubble.className='bubble';
+            bubble.append(replyOutput.text({seq:m.event||i,text:m.text},i===match.messages.length-1));
             body.append(by,bubble);line.append(face,body);return line;
           });
           const log=el('log'), follow=log.scrollHeight-log.scrollTop-log.clientHeight<10;
+          if(match.source==='持续发现' && match.status==='等待答复' && match.messages.length){
+            const last=match.messages.at(-1), waitingItem=document.createElement('li');
+            waitingItem.append(thoughtLog.panel('waiting:'+last.event,[{kind:'receipt',label:last.text}],true,'等待对方本人答复'));
+            items.push(waitingItem);
+          }
           el('messages').replaceChildren(...items);if(follow)log.scrollTop=log.scrollHeight;
+          replyOutput.seenSnapshot=true;
           if(!el('live-actions')){
             const footer=document.createElement('div');footer.className='composer';footer.id='live-actions';
             const link=workbench.cloneNode(true);link.textContent='在工作台继续跟进';footer.append(link);
@@ -177,7 +208,15 @@ if(live){
     loadRoom();
   }
 }else{
-const initial={
+const handoff=desk===1 && params.get('mode')==='handoff' ? new DeskHandoff(params.get('session'),params.get('run'),()=>draw()) : null;
+const research=researchTable?new DeskResearch():null;
+const title=research?'梅卡曼德机器人 × 演示投资人':'拾页工作室 × 栖木资本';
+const initial=research?{
+ table:[{who:'notice',text:'演示会谈 · 梅卡曼德机器人'},
+        {who:'founder',text:'这次聊仓储里的纸箱拆垛。可以从公开产品资料了解机器人怎样识别和抓取纸箱。'},
+        {who:'investor',text:'我来查还有哪些供应商做同一件事。点我的头像，在私聊里发“帮我查”。'}],
+ private:[{who:'investor',text:'你正在看梅卡曼德机器人。发“帮我查”，我会查项目和竞品的公开资料。'}]
+}:{
  table:[
   {who:'founder',text:'我们做亲子故事创作，家长可以把家里发生的小事编成孩子自己的绘本。'},
   {who:'investor',text:'我关注的是人为什么愿意持续创作。我想先分清，家长回来是为了拿到一本绘本，还是为了和孩子一起编故事。'},
@@ -190,15 +229,16 @@ const initial={
   {who:'investor',text:'值得继续聊。我想当面确认：是改写让人回来，还是这些家庭本来就更爱讲故事？'}],
  private:[{who:'investor',text:'我刚和拾页核对了回访数据。还有一个问题：竞品也允许家长改写故事吗？需要我查一下吗？'}]
 };
-const names={founder:'拾页 · 创业者代理',investor:'栖木 · 投资人代理',self:'我'};
-const cacheKey='linjian-chat-prototype-v2'+(desk===1?'':'-desk-'+desk);
+const names=handoff?{founder:'创业者代理',investor:'我的投资人代理',self:'我'}:research?{founder:'项目代理（演示）',investor:'我的投资人 Agent',self:'我'}:
+ {founder:'拾页 · 创业者代理',investor:'栖木 · 投资人代理',self:'我'};
+const cacheKey=handoff?'linjian-desk-one-'+(handoff.id||handoff.run||'private'):research?'linjian-chat-mech-mind-v1':'linjian-chat-prototype-v2'+(desk===1?'':'-desk-'+desk);
 const fresh=()=>({table:[],private:[],drafts:{table:'',private:''},accepted:false});
 let data=fresh();
 try { const saved=JSON.parse(localStorage.getItem(cacheKey)); if(saved&&Array.isArray(saved.table)&&Array.isArray(saved.private)&&saved.drafts) data=saved; } catch {}
 function save(next=data){
  try{localStorage.setItem(cacheKey,JSON.stringify(next));return true;}catch{return false;}
 }
-let room='table', waiting=desk!==1, panelTrigger=null, composing=false;
+let room='table', waiting=desk!==1&&!research, panelTrigger=null, composing=false;
 const quotes={table:null,private:null};
 const header=document.querySelector('.head');
 const log=el('log');
@@ -229,25 +269,37 @@ function closeMenu(){el('menu').hidden=true;el('more').setAttribute('aria-expand
 function closePanel(restore=false){el('panel').hidden=true;if(restore&&panelTrigger?.isConnected)panelTrigger.focus();panelTrigger=null}
 function openPanel(id,button){
  revealHeader();closeMenu();panelTrigger=button;
- for(const key of ['cohort','rival','pending'])el(key).hidden=key!==id;
+ for(const key of ['cohort','rival','pending','research-source'])el(key).hidden=key!==id;
  el('panel-title').textContent=id==='pending'?'待我处理':'引用来源';
- if(id==='pending'){el('task-copy').textContent=waiting?'目前没有待处理的邀请。':data.accepted?'已接受拾页的见面邀约。':'拾页邀请你与创始人面谈，讨论亲手改写故事的家庭为什么更常回来。';el('accept').hidden=waiting||data.accepted;}
+ if(id==='pending'){el('task-copy').textContent=waiting||handoff?'目前没有待处理的邀请。':data.accepted?'已接受拾页的见面邀约。':'拾页邀请你与创始人面谈，讨论亲手改写故事的家庭为什么更常回来。';el('accept').hidden=waiting||Boolean(handoff)||data.accepted;}
  el('panel').hidden=false;el('panel-title').focus();
 }
 function bodyFor(message){
  const row=node('li','line'+(message.who==='self'?' self':''));
- const face=node('span','avatar '+(message.who==='self'?'self-face':message.who==='investor'?'investor':''));
- face.setAttribute('aria-hidden','true');
+ const privateTrigger=(research || handoff) && room==='table' && message.who==='investor';
+ const face=node(privateTrigger?'button':'span','avatar '+(message.who==='self'?'self-face':message.who==='investor'?'investor':''));
+ if(privateTrigger){
+  face.type='button';face.dataset.private='';face.title='私聊我的 Agent';face.setAttribute('aria-label',face.title);
+  face.onclick=()=>switchRoom('private');
+ }else face.setAttribute('aria-hidden','true');
  const body=node('div','message-body');
  body.append(node('div','author',names[message.who]+(message.time?'  '+message.time:'')));
+ if(message.thoughts)body.append(message.thoughts);
+ if(message.typing){row.append(face,body);return row;}
  const bubble=node('div','bubble');
  if(message.quote)bubble.append(node('span','quote',message.quote));
- bubble.append(document.createTextNode(message.text));
+ if(message.report){
+  bubble.classList.add('research-bubble');
+  appendDeskReport(bubble,message.report,(fact,trigger)=>{
+   revealHeader();closeMenu();panelTrigger=trigger;showDeskEvidence(fact);
+  },message.content);
+ }else bubble.append(message.content||document.createTextNode(message.text));
  if(message.source){
   const ref=node('button','ref',message.source==='cohort'?'↗ 查看分组统计':'↗ 查看竞品原文');
   ref.onclick=()=>openPanel(message.source,ref);bubble.append(ref);
  }
  body.append(bubble);row.append(face,body);
+ if(research && room==='private')return row;
  const reply=node('button','reply','引用');reply.setAttribute('aria-label','引用这条消息');
  reply.onclick=()=>{quotes[room]=names[message.who]+'：'+message.text;updateComposer();el('draft').focus()};
  row.append(reply);return row;
@@ -283,45 +335,212 @@ new ResizeObserver(([entry])=>{
  if(width!==composeWidth){composeWidth=width;fitDraft();}
 }).observe(draftBox.parentElement);
 function updateComposer(){
- const blocked=room==='table'&&waiting;
- el('draft').disabled=blocked;el('draft').placeholder=blocked?'双方入席后即可发送':room==='table'?'发到本桌…':'私聊我的代理…';
- el('send').disabled=blocked||!el('draft').value.trim();
+ const blocked=room==='table'?waiting:Boolean(research && research.state!=='ready');
+ el('draft').disabled=blocked;el('draft').placeholder=waiting&&room==='table'?'双方入席后即可发送':room==='table'?'发到本桌…':'私聊我的代理…';
+ el('send').disabled=blocked||!el('draft').value.trim()||Boolean(handoff && (!handoff.room || handoff.sending));
  el('replying').hidden=!quotes[room]||blocked;el('reply-text').textContent=(quotes[room]||'').slice(0,70);
  fitDraft();
 }
 function draw(newMessage=null){
+ if(handoff){drawHandoff();return;}
  const blocked=room==='table'&&waiting;
  const messages=el('messages');messages.replaceChildren();el('empty').hidden=!blocked;
  if(!blocked){
-  messages.append(node('li','mark','今天'));
+  messages.append(node('li','mark',research?(room==='table'?tableLabel:'梅卡曼德机器人 · 私聊'):'今天'));
   const seed=(waiting&&room==='private')?[{who:'investor',text:'我在这里。你可以先留下希望我向对方了解的问题。'}]:initial[room];
-  const lastOwn=data[room].findLast(message=>message.who==='self');
-  for(const msg of [...seed,...data[room]]){
+  const privateResearch=research && room==='private';
+  const thread=privateResearch?research.messages.flatMap(turn=>{
+   const time=new Date(turn.at).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
+   const report=turn.report, ending=report.question||report.note;
+   const content=ending?replyOutput.text({seq:turn.id,text:ending},turn===research.messages.at(-1)):null;
+   const thoughts=report.calls?.length?thoughtLog.panel(turn.id,report.calls,false):null;
+   return [{who:'self',text:turn.text,time},{who:'investor',report,time,content,thoughts}];
+  }):data[room];
+  const lastOwn=thread.findLast(message=>message.who==='self');
+  for(const msg of [...seed,...thread]){
    const line=msg.who==='notice'?node('li','notice',msg.text):bodyFor(msg);
    if(msg===newMessage)line.classList.add('just-posted');
    if(msg===lastOwn)line.querySelector('.author').append(node('span','save-mark','✓ 已存本机'));
    messages.append(line);
   }
+  if(privateResearch){
+   if(research.state==='ready')replyOutput.seenSnapshot=true;
+   if(research.pending){
+    const calls=research.calls.length?research.calls:[{kind:'request',label:'项目与竞品研究'}];
+    const thoughts=thoughtLog.panel(data.request.id,calls,true,'正在查询公开资料');
+    messages.append(bodyFor({who:'self',text:research.pending}),bodyFor({who:'investor',typing:true,thoughts}));
+   }
+   if(research.state==='loading')messages.append(node('li','notice','正在打开项目私聊…'));
+   if(['offline','error','role'].includes(research.state)){
+    const line=node('li','notice');
+    if(research.state==='offline'){
+     const link=node('a','research-access','打开本机联网演示');
+     link.href='http://127.0.0.1:18794/assets/venue/chat.html?desk=3&mode=research#private';line.append(link);
+    }else{
+     const needsRole=research.state==='role';
+     const action=node('button','research-access',needsRole?'将此工作台切换为投资人':'重新读取私聊');
+     action.onclick=()=>openResearch(needsRole);line.append(action);
+    }
+    messages.append(line);
+   }
+  }
  }
- el('subtitle').textContent=room==='private'?'投资人代理 · 仅自己可见':waiting?'待入席':tableLabel+' · 双方代理与你';
- el('heading').textContent=room==='private'?'我的代理':waiting?tableLabel:'拾页工作室 × 栖木资本';
- tableName.textContent=waiting?tableLabel:'拾页工作室 × 栖木资本';
+ el('subtitle').textContent=room==='private'?(research?tableLabel+' · 梅卡曼德机器人':'投资人代理')+' · 仅自己可见':waiting?'待入席':tableLabel+' · 双方代理与你';
+ el('heading').textContent=room==='private'?'我的代理':waiting?tableLabel:title;
+ tableName.textContent=waiting?tableLabel:title;
  el('head-face').className=room==='table'?'pair':'avatar investor';
- el('head-face').querySelectorAll('i').forEach(i=>i.hidden=room==='private');
+ el('head-face').querySelectorAll('i,button').forEach(i=>i.hidden=room==='private');
  for(const target of ['table','private']){
   const last=data[target].at(-1);
-  el(target+'-preview').textContent=(waiting&&target==='table')?'待入席':last?(last.who==='self'?'我：':'')+last.text:target==='table'?'洽谈 01 · 值得继续聊':'仅自己可见';
+  el(target+'-preview').textContent=(waiting&&target==='table')?'待入席':last?(last.who==='self'?'我：':'')+last.text:
+    target==='table'?(research?tableLabel+' · 项目研究':'洽谈 01 · 值得继续聊'):'仅自己可见';
+ }
+ if(research){
+  el('send-error').textContent=research.error;
+  el('send-error').hidden=room!=='private'||!research.error;
  }
  updateComposer();revealHeader();log.scrollTop=log.scrollHeight;lastScrollTop=log.scrollTop;
 }
+let announcedPrivateNotice=false;
+let visiblePrivateNotice=null;
+if(handoff)replyOutput.onComplete=()=>{
+ drawHandoff();
+ if(handoff.room?.awaiting_seq && handoff.room.awaiting_seq===handoff.shown)handoff.poll();
+};
+
+function drawHandoff(){
+ const session=handoff.room, child=Boolean(handoff.id);
+ const history=session?.messages||[];
+ const animateTurns=child && replyOutput.seenSnapshot && !replyOutput.motion.matches && !document.hidden;
+ const nextUnread=animateTurns ? history.findIndex(turn=>
+   turn.role!=='self' && turn.text && !replyOutput.displayed(turn)) : -1;
+ const turns=nextUnread<0?history:history.slice(0,nextUnread+1);
+ const project=session?.project||'禾巡科技';
+ const atEnd=log.scrollHeight-log.scrollTop-log.clientHeight<12;
+ const messages=el('messages');
+ const focusedStep=messages.contains(document.activeElement) && document.activeElement.matches('.desk-thoughts summary') ? document.activeElement : null;
+ messages.replaceChildren();
+ el('heading').textContent=child?project+' × 投资人代理':'我的投资人代理';
+ el('subtitle').textContent=child?tableLabel+' · 双方代理与你':tableLabel+' · 仅自己可见';
+ tableName.textContent=project+' × 投资人代理';
+ tableName.closest('button').hidden=!child && !session?.child_id;
+ el('table-preview').textContent=tableLabel;
+ el('head-face').className=child?'pair':'avatar investor';
+ el('head-face').querySelectorAll('i').forEach(i=>i.hidden=!child);
+ names.founder=(session?.founder||'陈禾')+' · 创业者代理';
+ if(nextUnread<0)visiblePrivateNotice=session?.private_notice;
+ const notice=visiblePrivateNotice;
+ const statusText=notice?.state==='error'?'见面判断暂时中断。':'正在整理刚才的对话，判断值不值得见面…';
+ const unread=Boolean(child && notice?.unread);
+ el('private-preview').textContent=notice?(notice.preview||statusText):'仅自己可见';
+ el('private-preview').classList.toggle('agent-operation',notice?.state==='thinking');
+ el('private-unread').hidden=!unread;
+ if(unread && !announcedPrivateNotice && !document.hidden){
+  setNav(true);
+  notificationNavOpen=true;
+  announcedPrivateNotice=true;
+ }else if(!unread)announcedPrivateNotice=false;
+ for(const turn of turns){
+  const review=turn.event==='meeting-review';
+  const thinking=review && !turn.text && notice?.state==='thinking';
+  const content=turn.role!=='self' && turn.text?replyOutput.text(turn,turn===turns.at(-1)||review):null;
+  let thoughts;
+  if(thinking)thoughts=thoughtLog.panel(turn.event,notice.activity?.calls||[],true);
+  else if(turn.text && turn.calls?.length)thoughts=thoughtLog.panel(turn.event,turn.calls,false);
+  const row=bodyFor({who:turn.role,text:review && !turn.text?statusText:turn.text,quote:turn.quote,content,thoughts,typing:thinking});
+  if(review && !turn.text){
+   row.querySelector('.reply')?.remove();
+   if(notice?.state==='error'){
+    const retry=node('button','ref','重试');
+    retry.onclick=()=>handoff.mutate('desk-retry',{id:session.child_id});
+    row.querySelector('.bubble').append(retry);
+   }
+  }
+  if(!child && turn.event==='opening' && replyOutput.displayed(turn)){
+   const button=node('button','send handoff-action',session.child_id?'查看跟进会话':'帮我去聊聊');
+   button.type='button';
+   button.onclick=()=>session.child_id?handoff.navigate('table'):handoff.mutate('desk-handoff',{id:session.id,watch:!document.hidden});
+   row.querySelector('.bubble').append(button);
+  }
+  messages.append(row);
+ }
+ if(session)replyOutput.seenSnapshot=true;
+ if(child && session?.awaiting_seq){
+  const delivered=turns.find(turn=>turn.seq===session.awaiting_seq);
+  if(delivered && replyOutput.displayed(delivered))handoff.shown=delivered.seq;
+ }
+ if(session?.state==='error'){
+  const failed=session.activity;
+  if(failed?.calls?.length){
+   messages.append(bodyFor({who:failed.role,typing:true,thoughts:thoughtLog.panel(failed.event,failed.calls,false,'本轮调用记录')}));
+  }
+  const notice=node('li','notice',session.error+' ');
+  const retry=node('button','ref','重试');
+  retry.onclick=()=>handoff.mutate('desk-retry',{id:session.id});
+  notice.append(retry);messages.append(notice);
+ }else if(nextUnread<0 && replyOutput.active===null && session?.state==='working' && session.activity?.calls?.length){
+  const next=turns.find(turn=>turn.pending);
+  const activity=session?.activity;
+  const who=activity?.role||(['answer','last_answer'].includes(next?.pending)?'founder':'investor');
+  const event=activity?.event||(next?.pending==='review'?'meeting-review':next?'reply:'+next.seq:'opening');
+  const thoughts=thoughtLog.panel(event,activity?.calls||[],true);
+  messages.append(bodyFor({who,typing:true,thoughts}));
+ }
+ el('send-error').textContent=handoff.error;
+ el('send-error').hidden=!handoff.error;
+ updateComposer();
+ if(focusedStep?.isConnected)focusedStep.focus({preventScroll:true});
+ if(atEnd)log.scrollTop=log.scrollHeight;
+}
+async function openResearch(switchRole=false){
+ replyOutput.reset();
+ const opening=research.open(switchRole);draw();
+ await opening;
+ if(data.request && research.messages.some(turn=>turn.id===data.request.id)){
+  if(data.drafts.private===data.request.text)data.drafts.private='';
+  delete data.request;save();
+ }
+ if(room==='private'){
+  draftBox.value=data.drafts.private||'';draw();
+  if(research.state==='ready')draftBox.focus();
+ }
+}
 function switchRoom(target){
+ if(handoff && target!==(handoff.id?'table':'private')){handoff.navigate(target);return;}
  stopBeam();room=target;el('send-error').hidden=true;closeMenu();closePanel();setNav(false,true);
  document.querySelectorAll('[data-room]').forEach(b=>b.setAttribute('aria-current',String(b.dataset.room===room)));
  el('draft').value=data.drafts[room]||'';draw();
+ if(research){
+  history.replaceState(null,'',location.pathname+location.search+(room==='private'?'#private':''));
+  if(room==='private' && research.state!=='sending')openResearch();
+ }
 }
-function post(){
+async function post(){
  const text=el('draft').value.trim();if(!text||(room==='table'&&waiting))return;
  stopBeam();
+ if(handoff){
+  if(handoff.sending || !handoff.room)return;
+  const quote=quotes[room]||'';
+  if(data.request?.text!==text || data.request.quote!==quote)data.request={id:crypto.randomUUID(),text,quote};
+  save();
+  const sending=handoff.mutate('desk-send',{id:handoff.room.id,request_id:data.request.id,text,quote});
+  updateComposer();
+  if(await sending){
+   if(draftBox.value.trim()===text){data.drafts[room]='';draftBox.value='';}
+   quotes[room]=null;delete data.request;save();
+   log.scrollTop=log.scrollHeight;
+  }
+  updateComposer();draftBox.focus();return;
+ }
+ if(research && room==='private'){
+  if(research.state!=='ready')return;
+  if(data.request?.text!==text)data.request={id:crypto.randomUUID(),text};
+  save();
+  const sending=research.send(text,data.request.id,()=>{if(room==='private')draw();});draw();
+  if(await sending){data.drafts.private='';delete data.request;save();}
+  if(room==='private'){draftBox.value=data.drafts.private||'';draw();if(research.state==='ready')draftBox.focus();}
+  return;
+ }
  const time=new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
  const message={who:'self',text,time,quote:quotes[room]};
  const thread=[...data[room],message];
@@ -347,9 +566,26 @@ el('more').onclick=()=>{el('menu').hidden=!el('menu').hidden;el('more').setAttri
 document.addEventListener('click',e=>{if(!el('menu').contains(e.target)&&!el('more').contains(e.target))closeMenu()});
 el('tasks').onclick=()=>openPanel('pending',el('more'));
 el('accept').onclick=()=>{data.accepted=true;save();openPanel('pending',el('more'))};
-el('scenario').hidden=desk!==1;
+el('scenario').hidden=desk!==1||Boolean(handoff);
 el('scenario').onclick=()=>{waiting=!waiting;el('scenario').textContent=waiting?'预览已入席':'预览待入席';switchRoom('table')};
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeMenu();closePanel(true)}});
-switchRoom('table');
+if(research){
+ el('more').hidden=true;
+ if(location.pathname.startsWith('/assets/venue/'))el('venue-home').href='/';
+ document.querySelector('.sidebar footer').textContent='洽谈 03 · 梅卡曼德项目研究';
+ const pair=el('head-face'), icon=pair.querySelector('.investor');
+ const trigger=node('button','avatar investor');
+ trigger.type='button';trigger.title='在本桌私聊我的 Agent';trigger.setAttribute('aria-label',trigger.title);
+ trigger.onclick=()=>switchRoom('private');trigger.dataset.private='';icon.replaceWith(trigger);
+ pair.removeAttribute('aria-hidden');
+}
+if(handoff){
+ el('venue-home').href='/';
+ document.querySelector('.sidebar footer').textContent='洽谈 01 · 投资人演示';
+ window.addEventListener('pageshow',e=>{if(e.persisted)handoff.load();});
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden){draw();handoff.load();}});
+}
+switchRoom(handoff?!handoff.id?'private':'table':research && location.hash==='#private'?'private':'table');
+if(handoff)handoff.load();
 }
 </script></body></html>

@@ -15,14 +15,14 @@ def _invitations(db, config, role):
     # Only explicit financing roles identify a pair. Earlier partner demos also used these tables.
     sources = [
         ("""SELECT s.id, s.peer_name, s.peer_url, s.funding_screening AS founder_sent,
-                   s.recipient_scope, s.state=? AS active, c.speaker, c.text, c.at
+                   s.recipient_scope, s.state=? AS active, c.event, c.speaker, c.text, c.at
             FROM outgoing.sent s JOIN outgoing.sent_chat c ON c.invite=s.id
             WHERE c.speaker IN ('agent','sender_agent') ORDER BY s.rowid DESC,c.seq""", (WAITING,), True),
         ("""SELECT t.id, json_extract(t.history,'$[0].metadata.sender') AS peer_name, NULL AS peer_url,
                    json_extract(t.history,'$[0].metadata.funding_screening') AS founder_sent,
                    json_extract(t.history,'$[0].metadata.recipient_scope') AS recipient_scope,
                    json_extract(t.status,'$.state')='TASK_STATE_INPUT_REQUIRED' AS active,
-                   c.speaker,c.text,c.at
+                   c.event,c.speaker,c.text,c.at
             FROM tasks t JOIN chat_messages c ON c.task=t.id
             WHERE c.speaker IN ('agent','sender_agent') ORDER BY t.rowid DESC,c.seq""", (), False)
     ]
@@ -43,7 +43,7 @@ def _invitations(db, config, role):
             room = rooms.setdefault(key, dict(id=key, peer_key=peer_key, source="邀约会谈",
                 **_sides(role, config.name, row["peer_name"] or config.peer_name),
                 status="会谈中" if row["active"] else "已结束", messages=[]))
-            room["messages"].append(dict(role=sender if row["speaker"] == "sender_agent" else receiver,
+            room["messages"].append(dict(event=row["event"], role=sender if row["speaker"] == "sender_agent" else receiver,
                                          text=row["text"], at=row["at"]))
         for room in rooms.values():
             if len({m["role"] for m in room["messages"]}) == 2:
@@ -54,7 +54,7 @@ def _discovery(db, config, role):
     # Use received A2A replies. Owner-facing drafts and suggested answers are never read.
     found = {}
     for row in db.execute("""
-        SELECT m.id,m.scope,m.session,d.card,q.question,q.answer,q.status
+        SELECT m.id,m.scope,m.session,m.peer_id,d.card,q.id AS question_id,q.question,q.answer,q.status
         FROM owner.discovery_matches m JOIN owner.discovery_settings s ON s.scope=m.scope
         JOIN owner.discovery_directory d ON d.id=m.peer_id
         JOIN owner.discovery_questions q ON q.direction='out' AND q.match_id=m.id AND q.session=m.session
@@ -69,10 +69,12 @@ def _discovery(db, config, role):
         card = json.loads(row["card"])
         room = found.setdefault(key, dict(id=key, peer_key=card.get("url") or card.get("id") or key,
             source="持续发现", messages=[], **_sides(role, config.name, card["name"])))
-        room["messages"].append(dict(role=role, text=row["question"], at=None))
+        if role == "investor":
+            room["research_context"] = "card/" + row["peer_id"]
+        room["messages"].append(dict(event="question:"+row["question_id"], role=role, text=row["question"], at=None))
         if row["status"] == "answered" and row["answer"]:
             peer_role = "investor" if role == "founder" else "founder"
-            room["messages"].append(dict(role=peer_role, text=row["answer"], at=None))
+            room["messages"].append(dict(event="answer:"+row["question_id"], role=peer_role, text=row["answer"], at=None))
         room["status"] = {"answered":"已有答复", "waiting_owner":"等待答复",
                           "deferred":"已暂缓", "declined":"已停止", "needs_information":"待补充"}[row["status"]]
     return found.values()

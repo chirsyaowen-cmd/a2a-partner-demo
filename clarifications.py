@@ -12,12 +12,15 @@ import logging
 import os
 import re
 import sqlite3
+import socket
+import ssl
 from contextlib import contextmanager
 from datetime import date, datetime
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from dotenv import dotenv_values
+import httpx
 from openai import APIConnectionError, APIError, APIResponseValidationError, APIStatusError, APITimeoutError, OpenAI
 
 from memory_demo import ENDPOINT, MODEL, ROOT
@@ -108,9 +111,28 @@ def thread(data, task, *, owner_view=False):
 
 
 class ModelReplyError(ValueError):
-    def __init__(self, kind, detail):
+    def __init__(self, kind, detail, *, retryable=False):
         super().__init__(detail)
         self.kind = kind
+        self.retryable = retryable
+
+
+def connection_error(exc):
+    causes = model_usage.error_chain(exc)
+    for error_type, detail, retryable in (
+        (ssl.SSLCertVerificationError, "TLS 证书校验未通过", False),
+        (socket.gaierror, "域名解析失败", True),
+        (ConnectionRefusedError, "连接被拒绝", True),
+        (httpx.ProxyError, "代理连接失败", True),
+        (httpx.LocalProtocolError, "本机请求格式无效", False),
+        (httpx.RemoteProtocolError, "对端在返回有效响应前中断了连接", True),
+        (ConnectionResetError, "连接被重置", True),
+        (ssl.SSLError, "TLS 连接中断", True),
+    ):
+        if any(isinstance(cause, error_type) for cause in causes):
+            return ModelReplyError("api_error", f"DeepSeek 连接失败：{detail}。", retryable=retryable)
+    cause = next((c for c in causes if isinstance(c, httpx.TransportError)), exc)
+    return ModelReplyError("api_error", f"未收到 DeepSeek 的响应（{type(cause).__name__}）。", retryable=True)
 
 
 def model_client(timeout):
@@ -130,11 +152,11 @@ def _request_model_json(instructions, payload, max_tokens, timeout):
                 extra_body={"thinking":{"type":"disabled"}},
             )
     except (APITimeoutError, TimeoutError) as exc:
-        raise ModelReplyError("timeout", f"请求 DeepSeek 超时（超时设置 {timeout} 秒）。") from exc
+        raise ModelReplyError("timeout", f"请求 DeepSeek 超时（超时设置 {timeout} 秒）。", retryable=True) from exc
     except APIStatusError as exc:
         raise ModelReplyError("api_error", f"DeepSeek 接口报错（HTTP {exc.status_code}）。") from exc
     except APIConnectionError as exc:
-        raise ModelReplyError("api_error", "无法连接 DeepSeek 接口。") from exc
+        raise connection_error(exc) from exc
     except (APIResponseValidationError, json.JSONDecodeError) as exc:
         raise ModelReplyError("invalid_format", "DeepSeek 接口响应格式错误，无法读取回复。") from exc
     except APIError as exc:

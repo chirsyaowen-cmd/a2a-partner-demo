@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager, closing, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
-from uuid import UUID, uuid5
+from uuid import UUID, uuid4, uuid5
 from weakref import WeakValueDictionary
 
 import httpx
@@ -26,6 +26,7 @@ import screening
 import investor_search
 import business_plan
 import project_introduction
+import project_research
 import clarifications
 import projects
 import reception
@@ -37,8 +38,9 @@ import customer_evidence
 import knowledge
 import model_usage
 import venue
+import desk_handoff
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import FileResponse, JSONResponse, PlainTextResponse
+from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from starlette.routing import Route
 from starlette.staticfiles import StaticFiles
 
@@ -97,6 +99,8 @@ def workspace(config, port):
     outbox = config.data / "outbox.sqlite"
     profile = config.data / "profile.sqlite"
     with closing(sqlite3.connect(profile)) as db, db:
+        project_research.initialize(db)
+        desk_handoff.initialize(db)
         db.execute("""CREATE TABLE IF NOT EXISTS investor_memory (
             id INTEGER PRIMARY KEY CHECK (id = 1), preference TEXT NOT NULL
         )""")
@@ -141,16 +145,23 @@ def workspace(config, port):
     app.state.discovery = service
     app.state.invitation_handler.discovery = service
     screening_locks = WeakValueDictionary()
+    research_locks = WeakValueDictionary()
+    research_progress = {}
+    desk_wake = asyncio.Event()
     original_lifespan = app.router.lifespan_context
 
     @asynccontextmanager
     async def lifespan(application):
         async with original_lifespan(application):
             worker = asyncio.create_task(service.run())
+            desk_worker = asyncio.create_task(desk_handoff.work(config.data, desk_wake))
             try:
                 yield
             finally:
                 worker.cancel()
+                desk_worker.cancel()
+                with suppress(asyncio.CancelledError):
+                    await desk_worker
                 with suppress(asyncio.CancelledError):
                     await worker
 
@@ -180,19 +191,45 @@ def workspace(config, port):
                 response = await call_next(request)
             except model_usage.BudgetExceeded as exc:
                 return JSONResponse({"error": str(exc)}, 429)
-        if request.method == "POST" and response.status_code < 400:
+        if request.method == "POST" and response.status_code < 400 and path != "/workspace/desk-observe":
             service.wake()
         return response
 
     async def home(request):
         return FileResponse(ROOT / "web/venue/index.html")
 
+    async def start_first_desk(request):
+        return RedirectResponse(f"/assets/venue/chat.html?desk=1&mode=handoff&run={uuid4()}",
+                                headers={"Cache-Control": "no-store"})
+
     async def workbench_page(request):
+        if (request.query_params.get("research") == project_research.DEMO_CONTEXT or
+                request.query_params.get("room") == "agent/research/" + project_research.DEMO_CONTEXT):
+            return RedirectResponse("/assets/venue/chat.html?desk=3&mode=research#private")
         return FileResponse(ROOT / "web/index.html")
 
     async def venue_snapshot(request):
         rooms = await asyncio.to_thread(venue.conversations, config)
-        return JSONResponse({"rooms": rooms}, headers={"Cache-Control": "no-store"})
+        first_desk = dict(unread=True, project=desk_handoff.PROJECT, founder=desk_handoff.FOUNDER)
+        return JSONResponse({"rooms": rooms, "first_desk": first_desk}, headers={"Cache-Control": "no-store"})
+
+    async def research_status(request):
+        with discovery_store.database(config.data) as db:
+            try:
+                project_research.investor(db)
+            except PermissionError as exc:
+                return JSONResponse({"error": str(exc)}, 403)
+        key = (request.query_params.get("project"), request.query_params.get("id"))
+        return JSONResponse({"calls": research_progress.get(key, {}).get("calls", [])},
+                            headers={"Cache-Control": "no-store"})
+
+    async def desk_session(request):
+        key = request.query_params.get("session", desk_handoff.PARENT)
+        try:
+            result = await asyncio.to_thread(desk_handoff.session, config.data, key)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, 404)
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     async def snapshot(request):
         query = ListTasksRequest(history_length=1, page_size=100)
@@ -252,12 +289,14 @@ def workspace(config, port):
             for project in introductions:
                 project["pilot_sharing"] = disclosures.pilot_settings(db,project["project_id"])
             recommendations = discovery_store.owner_threads(db, row["participant_role"] if row else None)
+            research = project_research.threads(db) if row and row["participant_role"] == "investor" else []
         return JSONResponse(dict(name=config.name, peer=config.peer_name, sent=sent, inbox=inbox,
                                  participant_role=row["participant_role"] if row else None, projects=introductions, assignment_projects=catalog,
                                  investor_options=investor_search.OPTIONS if row and row["participant_role"] == "founder" else {},
                                  screening_enabled=bool(row and row["screening_enabled"]),
                                  investor_preference=row["preference"] if row else None,
                                  discovery_ready=bool(config.directory_url), recommendations=recommendations, disclosure_cards=cards,
+                                 research_threads=research,
                                  bp=dict(filename=row["filename"], pages=row["pages"]) if row and row["filename"] else None,
                                  conditions="，".join(f"{LABELS[k]}：{saved[k]}" for k in LABELS if k in saved)))
 
@@ -355,6 +394,47 @@ def workspace(config, port):
             payload = await request.json()
             if not isinstance(payload, dict):
                 raise ValueError("请求格式有误。")
+            if op in ("desk-open", "desk-handoff", "desk-send", "desk-retry", "desk-read", "desk-observe"):
+                if op == "desk-open":
+                    result = await asyncio.to_thread(desk_handoff.open_room, config.data,
+                                                     payload.get("session", payload.get("id", desk_handoff.PARENT)),
+                                                     table="session" in payload, watching=payload.get("watch") is True)
+                elif op == "desk-observe":
+                    result = await asyncio.to_thread(desk_handoff.observe, config.data,
+                                                     clarifications.clean(payload.get("id")), payload.get("shown"))
+                elif op == "desk-read":
+                    result = await asyncio.to_thread(desk_handoff.read_notice, config.data,
+                                                     clarifications.clean(payload.get("id")), payload.get("revision"))
+                elif op == "desk-handoff":
+                    result = await asyncio.to_thread(desk_handoff.handoff, config.data,
+                                                     clarifications.clean(payload.get("id", desk_handoff.PARENT)),
+                                                     watching=payload.get("watch") is True)
+                elif op == "desk-send":
+                    result = await asyncio.to_thread(desk_handoff.send, config.data, clarifications.clean(payload.get("id")),
+                                                     payload.get("request_id"), payload.get("text"), payload.get("quote"))
+                else:
+                    result = await asyncio.to_thread(desk_handoff.retry, config.data, clarifications.clean(payload.get("id")))
+                desk_wake.set()
+                return JSONResponse(result)
+            if op == "research-open":
+                result = await asyncio.to_thread(project_research.open_chat, config.data, payload.get("context"),
+                                                 payload.get("public_name"))
+                return JSONResponse(result)
+            if op == "research":
+                project = clarifications.clean(payload.get("project"), 300)
+                request_id = str(UUID(str(payload.get("id"))))
+                key = (project, request_id)
+                async with research_locks.setdefault(project, asyncio.Lock()):
+                    progress = research_progress[key] = {}
+                    loop = asyncio.get_running_loop()
+                    def publish(calls):
+                        loop.call_soon_threadsafe(progress.__setitem__, "calls", calls)
+                    try:
+                        report = await asyncio.to_thread(project_research.run, config.data, project,
+                                                         request_id, payload.get("body"), publish)
+                    finally:
+                        research_progress.pop(key, None)
+                return JSONResponse({"report": report})
             if op in ("intake-start", "intake-interpret", "intake-confirm"):
                 result = await asyncio.to_thread(service.intake, payload.get("scope"), op.removeprefix("intake-"), payload)
                 return JSONResponse(result)
@@ -652,7 +732,10 @@ def workspace(config, port):
 
     app.add_middleware(BaseHTTPMiddleware, dispatch=check_access)
     app.routes.extend([Route("/", home), Route("/workbench", workbench_page),
+                       Route("/venue/desk-1", start_first_desk),
                        Route("/workspace", snapshot), Route("/workspace/venue", venue_snapshot),
+                       Route("/workspace/research-progress", research_status),
+                       Route("/workspace/desk-session", desk_session),
                        Route("/workspace/discovery", discovery_snapshot),
                        Route("/workspace/shortlist", shortlist_snapshot, methods=["GET"]),
                        Route("/workspace/memories", memories_snapshot),
@@ -693,8 +776,8 @@ def main():
             if url == public or url in endpoints.values():
                 parser.error("各位投资人须使用各自独立的站点地址。")
             endpoints[investor_id] = url
-        if bool(peer) != bool(args.peer_name) or not (peer or endpoints or directory_url):
-            parser.error("请设置共享目录地址、对端地址或候选人站点。")
+        if bool(peer) != bool(args.peer_name):
+            parser.error("固定对端需要同时设置名称和地址。")
     except ValueError as exc:
         parser.error(str(exc))
     if public == peer:

@@ -1,6 +1,10 @@
 const el = id => document.getElementById(id);
+const chatOutput = new ChatReplyOutput(el("feed"));
+const chatSteps = new ChatThoughtLog();
 let snapshot, selected, filter = "all", busy = false, sequence = 0;
 let sending = null, syncInFlight = false, feedSignature = "";
+let researchEntry = new URLSearchParams(location.search).get("research"), researchSelection = 0;
+let promptedForResearchRole = false;
 const drafts = new Map();
 
 function node(tag, text = "", className = "") {
@@ -35,7 +39,13 @@ function allRooms() {
   const approvals = cards.length ? [{side:"agent", key:"agent/disclosures", person:"我的 Agent",
     title:"客户名授权", body:pending ? pending + " 条待你决定" : "已处理的授权",
     messages:[], cards}] : [];
-  return [...approvals, ...recommendations, ...invitations];
+  const research = (snapshot.participant_role === "investor" ? snapshot.research_threads || [] : [])
+    .filter(room => room.id !== "demo/mech-mind").map(room => ({
+    side:"agent", key:"agent/research/" + room.id, research:room.id, person:"我的 Agent",
+    title:room.name + " · 项目研究", body:room.messages.at(-1)?.report.question || "查公开资料",
+    messages:room.messages
+  }));
+  return [...approvals, ...recommendations, ...invitations, ...research];
 }
 function active() { return allRooms().find(row => row.key === selected); }
 function projectById(id) { return snapshot.assignment_projects.find(p => p.id === id); }
@@ -44,6 +54,7 @@ function draft() {
   return drafts.get(selected);
 }
 function selectRoom(key) {
+  researchSelection++;
   window.closeShortlist?.();
   selected = key;
   localStorage.setItem("invitation-room", key);
@@ -58,6 +69,42 @@ function avatar(name, role) {
   a.setAttribute("aria-hidden","true");
   return a;
 }
+function researchAvatar(context, label="我的 Agent") {
+  const trigger = button("", () => openResearch(context), "quiet research-avatar");
+  trigger.append(avatar("我的 Agent", "agent"), document.createTextNode(label));
+  trigger.setAttribute("aria-label", label + "，打开当前项目的私聊");
+  return trigger;
+}
+async function openResearch(context, publicName) {
+  const token = ++researchSelection;
+  try {
+    const result = await post("research-open", {context, public_name:publicName});
+    if (token !== researchSelection) return;
+    if (result.needs_name) {
+      const dialog = el("research-name-dialog");
+      dialog.dataset.context = context;
+      el("research-name").value = "";
+      dialog.showModal();
+      return;
+    }
+    await load();
+    if (token !== researchSelection || snapshot.participant_role !== "investor") return;
+    selectRoom("agent/research/" + result.project);
+    el("body").focus();
+  } catch (error) {
+    if (token === researchSelection) {
+      if (el("shortlist").hidden) notice(error.message,true);
+      else el("list-notice").textContent = error.message;
+    }
+  }
+}
+el("research-name-cancel").onclick = () => el("research-name-dialog").close();
+el("research-name-form").onsubmit = event => {
+  event.preventDefault();
+  const dialog = el("research-name-dialog");
+  const publicName = el("research-name").value.trim();
+  if (publicName) { dialog.close(); openResearch(dialog.dataset.context, publicName); }
+};
 async function load() {
   const token = ++sequence;
   const response = await fetch("/workspace", {cache:"no-store"});
@@ -82,6 +129,15 @@ async function load() {
   render();
   window.refreshDiscovery?.();
   window.syncShortlistView?.();
+  if (researchEntry && snapshot.participant_role === "investor") {
+    const context = researchEntry;
+    researchEntry = null;
+    await openResearch(context);
+  } else if (researchEntry && !promptedForResearchRole) {
+    promptedForResearchRole = true;
+    el("edit-role").click();
+    el("role-notice").textContent = "选择投资人身份即可进入项目研究私聊。";
+  }
 }
 function updateRoleButton() {
   const labels = {investor: "投资人", founder: "创业者"};
@@ -468,7 +524,7 @@ el("role-form").onsubmit = async event => {
     render();
     el("role-dialog").close();
     await load().catch(e => notice(e.message, true));
-    window.openShortlist();
+    if (!active()?.research) window.openShortlist();
   } catch {
     el("role-notice").textContent = "未能确认保存结果，请重试。";
   } finally {
@@ -569,14 +625,16 @@ function legacyEvents(room) {
   }
   return events;
 }
-function bubble(feed, name, role, text, mine, at) {
+function bubble(feed, name, role, text, mine, at, researchContext, messageKey) {
   const group = node("div","","message " + (mine ? "mine " : "") + role);
   const content = node("div","","content");
   const by = node("div","","byline");
   by.append(node("strong",name),node("span",role === "agent" ? "AI 代理人" : "真人","badge " + role));
   if (at) by.append(node("time",new Date(at).toLocaleTimeString("zh-CN",{hour:"2-digit", minute:"2-digit"})));
-  content.append(by,node("div",text,"bubble"));
-  group.append(avatar(name,role),content);
+  const body = node("div","","bubble");
+  body.append(role === "agent" && messageKey != null ? chatOutput.text({seq:messageKey,text},true) : text);
+  content.append(by,body);
+  group.append(researchContext ? researchAvatar(researchContext, "我的 Agent") : avatar(name,role),content);
   feed.append(group);
 }
 const approvalDrafts = new Map();
@@ -699,6 +757,37 @@ function drawMeetingAgenda(feed, agenda) {
   feed.append(card);
 }
 
+function drawResearch(feed, message, title) {
+  bubble(feed, snapshot.name, "human", message.text, true, message.at);
+  const report = message.report;
+  const card = node("section", "", "meeting-agenda research-report");
+  if (report.calls?.length) card.append(chatSteps.panel(message.id,report.calls,false));
+  card.append(node("h3", title.replace(/ · 项目研究$/, "") + " · 公开资料报告"));
+  for (const [label, fact] of [["项目公开资料", report.project], ["同场景竞品", report.competitor]]) {
+    if (!fact) continue;
+    card.append(node("h4", fact.name ? label + " · " + fact.name : label));
+    if (fact.summary) {
+      card.append(node("p", fact.summary));
+      const details = node("details");
+      details.append(node("summary", "查看引用原文"), node("blockquote", fact.quote));
+      card.append(details);
+    } else card.append(node("blockquote", fact.quote));
+    const link = node("a", (fact.site_name || new URL(fact.url).hostname) + " · 查看来源");
+    link.title = fact.title;
+    link.href = fact.url; link.target = "_blank"; link.rel = "noopener noreferrer";
+    card.append(node("small", fact.verified ? "已核对原页 · " : "搜索摘录 · "), link);
+  }
+  const ending = report.question || report.note;
+  if (ending) {
+    if (report.question) card.append(node("h4", "建议问创始人"));
+    const paragraph = node("p");
+    paragraph.append(chatOutput.text({seq:message.id,text:ending},true));
+    card.append(paragraph);
+    if (report.question && report.note) card.append(node("p", report.note));
+  }
+  feed.append(card);
+}
+
 function drawFeed(room, sender, owner) {
   const feed = el("feed");
   const events = room?.cards ? [] : room ? (room.messages?.length ? [...room.messages] : legacyEvents(room)) : [];
@@ -716,14 +805,18 @@ function drawFeed(room, sender, owner) {
   const signature = JSON.stringify([selected,owner,snapshot.participant_role,events,room?.state,room?.body,room?.cards,room?.screening,room?.agenda,pending]);
   if (signature === feedSignature) return;
   const switching = feed.dataset.room !== selected;
+  if (switching) { chatOutput.reset(); chatSteps.reset(); }
   const stick = switching || feed.scrollHeight - feed.scrollTop - feed.clientHeight < 90;
   feedSignature = signature;
   feed.dataset.room = selected;
   feed.replaceChildren();
   if (room?.cards) {
     for (const card of room.cards) drawApproval(feed,card);
+  } else if (room?.research) {
+    for (const message of events) drawResearch(feed, message, room.title);
+    if (!events.length && !pending) feed.append(node("p","发一句“帮我查”，查看这个项目和竞品的公开资料。","system"));
   } else if (room?.side === "agent") {
-    for (const message of events) bubble(feed,room.person,"agent",message.text,false,message.at);
+    events.forEach((message,i) => bubble(feed,room.person,"agent",message.text,false,message.at,null,i));
   } else if (room) {
     bubble(feed,sender,"human",room.body,room.side === "sent");
     for (const e of events) {
@@ -731,7 +824,10 @@ function drawFeed(room, sender, owner) {
       const isAI = e.speaker === "agent" || e.speaker === "sender_agent";
       const name = ["sender","sender_agent"].includes(e.speaker) ? sender : owner;
       const mine = !isAI && (e.speaker === "sender" ? room.side === "sent" : room.side === "inbox");
-      bubble(feed,isAI ? name + "的代理人" : name,isAI ? "agent" : "human",e.text,mine,e.at);
+      const ownAgent = snapshot.participant_role === "investor" &&
+        (room.side === "inbox" ? e.speaker === "agent" : e.speaker === "sender_agent");
+      bubble(feed,isAI ? name + "的代理人" : name,isAI ? "agent" : "human",e.text,mine,e.at,
+             ownAgent ? room.key : null, e.event ?? e.seq);
       if (room.side === "inbox" && e.event?.startsWith("answer:")) {
         const memory = room.questions.find(q => "answer:"+q.id === e.event)?.memory;
         if (memory) {
@@ -758,13 +854,16 @@ function drawFeed(room, sender, owner) {
     feed.append(empty);
   }
   if (pending) {
-    bubble(feed,snapshot.name,"human",pending.text,true);
-    feed.append(node("div",pending.status,"system"));
+    if (pending.text) bubble(feed,snapshot.name,"human",pending.text,true);
+    if (pending.request) feed.append(chatSteps.panel(pending.id,pending.calls||[{kind:"request",label:pending.request}],true,pending.status));
+    else feed.append(node("div",pending.status,"system"));
   }
+  chatOutput.seenSnapshot = true;
   if (room?.cards && switching) feed.scrollTop = 0;
   else if (!room?.cards && (stick || pending)) feed.scrollTop = feed.scrollHeight;
 }
 function route(row) {
+  if (row?.research) return {op:"research", label:"私聊我的 Agent · 查当前项目"};
   if (row?.side === "agent") return null;
   if (!row) {
     if (draft().investor && snapshot.participant_role !== "founder") return null;
@@ -790,6 +889,10 @@ function render() {
   const owner = row?.side === "inbox" ? snapshot.name : row?.person || draft().discovery_name || draft().investor?.name || snapshot.peer;
   const sender = row?.side === "inbox" ? row.person : snapshot.name;
   const privateRoom = row?.side === "agent";
+  const roomAgent = el("room-agent");
+  roomAgent.replaceChildren();
+  if (snapshot.participant_role === "investor" && ["inbox","sent"].includes(row?.side))
+    roomAgent.append(researchAvatar(row.key));
   el("room-title").textContent = row?.title || (row ? row.body : "新邀约");
   el("room-state").hidden = !row || privateRoom;
   el("room-state").textContent = row?.state || "";
@@ -800,8 +903,8 @@ function render() {
   el("edit-project").textContent = project ? "所属项目 · "+project.name : "选择所属项目";
   el("edit-project").disabled = busy;
   drawFeed(row, sender, owner);
-  el("form").parentElement.hidden = privateRoom;
-  if (privateRoom) return;
+  el("form").parentElement.hidden = privateRoom && !row.research;
+  if (privateRoom && !row.research) return;
   const tools = el("tools");
   tools.replaceChildren();
   const add = (label, op, payload, style) => tools.append(button(label,
@@ -879,7 +982,15 @@ async function runAction(op,payload, displayText="") {
   const origin = selected;
   const originalDraft = draft();
   busy = true;
-  if (displayText) sending={room:origin,text:displayText,status:["send","chat","ask"].includes(op) ? "正在联系对方的 AI 代理人…" : "发送中…"};
+  notice("");
+  const request = {research:"项目与竞品研究",send:"投递邀约",chat:"代理会谈",ask:"邀约追问",
+    opening:"获取代理回复","retry-invitation-screening":"重新初筛"}[op];
+  if (displayText || request) sending={room:origin,text:displayText,request,id:payload.qid || payload.id,
+    status:op==="research"?"正在查询公开资料":request?"正在联系对方代理":"发送中…"};
+  const stopProgress = op === "research" ? observeResearch(payload.project, payload.id, calls => {
+    sending.calls = calls;
+    if (selected === origin) render();
+  }) : null;
   render();
   let ok = false;
   try {
@@ -890,11 +1001,12 @@ async function runAction(op,payload, displayText="") {
       selected = "sent/"+payload.id; filter = "all"; localStorage.setItem("invitation-room",selected);
     }
     if (displayText && (selected === origin || selected === "sent/"+payload.id)) el("body").value="";
-    notice(result.message || "");
+    if (selected === origin || op === "send") notice(result.message || "");
   } catch (error) {
-    notice(error.message,true);
+    if (selected === origin) notice(error.message,true);
     if (selected === origin) drafts.set(origin,originalDraft);
   } finally {
+    stopProgress?.();
     busy = false; sending = null;
     try { await load(); } catch (e) { notice(e.message,true); render(); }
   }
@@ -924,6 +1036,7 @@ el("form").onsubmit = event => {
   const row=active(), target=route(row);
   if (!text || !target || busy) return;
   const payload={id:row?.id || draft().id, body:text};
+  if (target.op === "research") payload.project = row.research;
   if (target.op === "send" && draft().investor) payload.investor_id = draft().investor.id;
   if (target.op === "send" && draft().discovery_match_id) payload.discovery_match_id = draft().discovery_match_id;
   if (target.op === "send" && draft().project_id && !draft().discovery_match_id) payload.project_id = draft().project_id;
