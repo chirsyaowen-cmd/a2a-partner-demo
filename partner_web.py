@@ -36,6 +36,7 @@ import disclosures
 import customer_evidence
 import knowledge
 import model_usage
+import venue
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import FileResponse, JSONResponse, PlainTextResponse
 from starlette.routing import Route
@@ -184,7 +185,14 @@ def workspace(config, port):
         return response
 
     async def home(request):
+        return FileResponse(ROOT / "web/venue/index.html")
+
+    async def workbench_page(request):
         return FileResponse(ROOT / "web/index.html")
+
+    async def venue_snapshot(request):
+        rooms = await asyncio.to_thread(venue.conversations, config)
+        return JSONResponse({"rooms": rooms}, headers={"Cache-Control": "no-store"})
 
     async def snapshot(request):
         query = ListTasksRequest(history_length=1, page_size=100)
@@ -643,7 +651,8 @@ def workspace(config, port):
             return JSONResponse({"error": "暂未取得对方回执。请检查对方服务和连接配置，再从发件箱重试。"}, 502)
 
     app.add_middleware(BaseHTTPMiddleware, dispatch=check_access)
-    app.routes.extend([Route("/", home), Route("/workspace", snapshot),
+    app.routes.extend([Route("/", home), Route("/workbench", workbench_page),
+                       Route("/workspace", snapshot), Route("/workspace/venue", venue_snapshot),
                        Route("/workspace/discovery", discovery_snapshot),
                        Route("/workspace/shortlist", shortlist_snapshot, methods=["GET"]),
                        Route("/workspace/memories", memories_snapshot),
