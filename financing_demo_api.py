@@ -56,8 +56,25 @@ async def bad_input(request, exc):
     return JSONResponse({"error": str(exc)}, 400)
 
 
+async def search_gmail_messages(request):
+    params = request.query_params
+    terms = params.get("query", "").casefold().split()
+    sender = params.get("sender", "").strip().casefold()
+    subject = params.get("subject", "").strip().casefold()
+    matches = []
+    for mail in DEMO["gmail_inbox"]:
+        if sender not in mail["from"].casefold() or subject not in mail["subject"].casefold():
+            continue
+        text = "\n".join((mail["from"], mail["subject"], mail["body"])).casefold()
+        if all(term in text for term in terms):
+            matches.append(mail)
+    matches.sort(key=lambda mail: mail["received_at"], reverse=True)
+    return JSONResponse({"simulated": True, "messages": matches})
+
+
 app = Starlette(routes=[
     Route("/workspace/investor-criteria", project_criteria, methods=["POST"]),
     Route("/workspace/find-investors", find_investors, methods=["POST"]),
     Route("/localassistant/message", messages),
+    Route("/gmail/messages", search_gmail_messages),
 ], exception_handlers={ValueError: bad_input})

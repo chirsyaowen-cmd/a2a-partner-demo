@@ -13,5 +13,28 @@
       {"id": "turn-004", "role": "assistant", "content": [{"type": "text", "text": "已记录产线验证问题。"}]},
       {"id": "turn-005", "role": "assistant", "content": [{"type": "text", "text": "Q17 补充：如果有上线前后的同口径数据，我愿意讨论第二家工厂的试点。"}]}
     ]
-  }
+  },
+  "gmail_inbox": [
+    {
+      "id": "mail-001",
+      "from": "林玥 <lin.yue@capital.example>",
+      "subject": "工业 AI 试点资料",
+      "received_at": "2026-12-03T10:15:00+08:00",
+      "body": "你好，\n\n请在 12 月 7 日 18:00 前发我一页产线试点小结。请列出验证周期、样本量、漏检率和误报率，上线前后用同一套统计口径。\n\n林玥"
+    },
+    {
+      "id": "mail-002",
+      "from": "周衡 <zhou.heng@capital.example>",
+      "subject": "制造业客户的续约情况",
+      "received_at": "2026-12-04T16:20:00+08:00",
+      "body": "你好，\n\n下一次沟通前，我想先看已经付费的制造业客户中，有多少完成了首次续约。试点客户请单独列出。\n\n周衡"
+    },
+    {
+      "id": "mail-003",
+      "from": "林玥 <lin.yue@capital.example>",
+      "subject": "第二家工厂的试点安排",
+      "received_at": "2026-12-05T09:30:00+08:00",
+      "body": "你好，\n\n第二家工厂的生产负责人可以在 12 月 9 日 14:00 线上交流。麻烦带上换线所需时间和现场部署清单，我们一起判断能否复用第一条产线的方案。\n\n林玥"
+    }
+  ]
 }

@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import unittest
 
+import httpx
 import uvicorn
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -12,6 +13,16 @@ from financing_demo_api import app
 
 
 class FinancingMCPTest(unittest.IsolatedAsyncioTestCase):
+    async def test_gmail_search_combines_filters_and_preserves_message_text(self):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            result = await client.get("/gmail/messages", params={"query": "林玥 试点", "sender": "LIN.YUE@"})
+            mails = result.json()["messages"]
+            self.assertEqual([m["id"] for m in mails], ["mail-003", "mail-001"])
+            self.assertIn("12 月 9 日 14:00", mails[0]["body"])
+            self.assertIn("漏检率和误报率", mails[1]["body"])
+            result = await client.get("/gmail/messages", params={"query": "首次续约", "sender": "林玥"})
+            self.assertEqual(result.json()["messages"], [])
+
     async def test_codex_tools_over_stdio_and_http(self):
         config = uvicorn.Config(app, host="127.0.0.1", port=0, log_level="error")
         with config.bind_socket() as sock:
@@ -32,7 +43,13 @@ class FinancingMCPTest(unittest.IsolatedAsyncioTestCase):
                     client = await stack.enter_async_context(ClientSession(*streams))
                     await client.initialize()
                     self.assertEqual({t.name for t in (await client.list_tools()).tools},
-                                     {"get_project_criteria", "find_investors", "get_investor_reply"})
+                                     {"get_project_criteria", "find_investors", "get_investor_reply", "search_gmail_messages"})
+                    inbox = (await client.call_tool("search_gmail_messages", {
+                        "query": "漏检率", "sender": "林玥", "subject": "试点资料"
+                    })).structuredContent
+                    self.assertTrue(inbox["simulated"])
+                    self.assertEqual([m["id"] for m in inbox["messages"]], ["mail-001"])
+                    self.assertIn("12 月 7 日 18:00", inbox["messages"][0]["body"])
                     criteria = (await client.call_tool("get_project_criteria", {})).structuredContent
                     self.assertEqual(criteria, {"stages": "种子轮", "sectors": "工业 AI", "support": ""})
                     matches = (await client.call_tool("find_investors", {"criteria": criteria})).structuredContent["matches"]

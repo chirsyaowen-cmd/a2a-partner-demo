@@ -8,7 +8,7 @@ from mcp.server.fastmcp import FastMCP
 from pydantic import BaseModel, ConfigDict, Field
 
 
-mcp = FastMCP("融资撮合演示", instructions="三个工具读取本地工作台的模拟数据。msg-001 是已预置的林玥会话。")
+mcp = FastMCP("融资撮合演示", instructions="工具读取本地工作台的模拟数据，包括演示 Gmail 收件箱。msg-001 是已预置的林玥会话。")
 Q17 = re.compile(r"(?<![A-Za-z0-9_])Q17(?![A-Za-z0-9_])")
 
 
@@ -62,6 +62,16 @@ async def get_investor_reply(message_id: str = "msg-001", cursor: Annotated[int,
         )
     ]
     return {"data": {**data, "messages": replies}}
+
+
+@mcp.tool()
+async def search_gmail_messages(query: str = "", sender: str = "", subject: str = "") -> dict[str, Any]:
+    """搜索模拟 Gmail 收件箱，按新到旧返回邮件 ID、发件人、主题、收件时间和完整正文 body。
+
+    query 填空格分隔的关键词，所有词都须出现在发件人、主题或正文中。
+    sender 可填姓名或邮箱，subject 可填部分主题，多个筛选条件同时生效。留空可列出模拟邮件。
+    """
+    return await web_request("GET", "/gmail/messages", params={"query": query, "sender": sender, "subject": subject})
 
 
 if __name__ == "__main__":
