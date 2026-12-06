@@ -1,0 +1,5 @@
+[mcp_servers.financing_demo]
+command = ".venv/bin/python"
+args = ["financing_mcp.py"]
+cwd = "."
+env_vars = ["FINANCING_DEMO_URL", "PARTNER_OWNER_PASSWORD"]

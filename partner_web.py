@@ -24,6 +24,7 @@ from google.protobuf.json_format import MessageToDict
 
 import screening
 import investor_search
+import financing_demo_api
 import business_plan
 import project_introduction
 import project_research
@@ -202,7 +203,8 @@ def workspace(config, port):
                 return JSONResponse({"error": str(exc)}, 429)
         if path.startswith("/assets/venue/") and path.endswith((".html", ".js", ".css")):
             response.headers["Cache-Control"] = "no-cache"
-        if request.method == "POST" and response.status_code < 400 and path != "/workspace/desk-observe":
+        if (request.method == "POST" and response.status_code < 400
+                and path != "/workspace/desk-observe" and not path.startswith("/mcp-demo/")):
             service.wake()
         return response
 
@@ -795,6 +797,7 @@ def workspace(config, port):
                        Route("/workspace/memories", memories_snapshot),
                        Route("/workspace/bp", upload_bp, methods=["POST"]),
                        Route("/workspace/{op}", action, methods=["POST"])])
+    app.mount("/mcp-demo", financing_demo_api.app)
     app.mount("/assets", StaticFiles(directory=ROOT / "web"), name="assets")
     return app
 

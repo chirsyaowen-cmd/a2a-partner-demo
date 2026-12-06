@@ -158,6 +158,20 @@ python scripts/eval_quality_multiturn.py --env-file .env --output /tmp/quality-m
 
 发送第一条邀约时，收件方 Agent 会调用 DeepSeek 接话。例如创业者发来“想聊聊我们的工业 AI 项目”，投资人的 Agent 可以追问项目进展。回复显示在原邀约下，直接在底部输入框发送即可继续。每封邀约最多主动追问两次，由本人决定是否接受。模型不可用时，送达的邀约会显示「重试代理人回复」；旧版尚待决定的邀约也可以点「获取代理人回复」。模型凭据沿用下文的 `.env` 配置。
 
+## 在 Codex 里体验融资 MCP
+
+安装 `requirements.txt` 的依赖并启动 8770 工作台后，在已信任的本项目中打开 Codex。项目配置 [`.codex/config.toml`](.codex/config.toml) 会启动 stdio 服务 `financing_demo`。三个工具通过 HTTP 读取工作台的 `/mcp-demo` 模拟接口，复用项目的三位投资人资料。全部数据均为演示数据，可以离线使用。
+
+| MCP 工具 | HTTP 接口（相对于 `/mcp-demo`） | 示例输入 |
+| --- | --- | --- |
+| `get_project_criteria` | POST `/workspace/investor-criteria` | `{"project_id":"00000000-0000-4000-8000-000000000001","revision":1}`。省略参数使用同一份模拟介绍。 |
+| `find_investors` | POST `/workspace/find-investors` | `{"criteria":{"stages":"种子轮","sectors":"工业 AI"}}` |
+| `get_investor_reply` | GET `/localassistant/message` | `{"message_id":"msg-001","cursor":0}` |
+
+可以对 Codex 说「按我的项目方向找投资人，再把 msg-001 中全部带 Q17 的投资人回复读给我」。第一步返回种子轮、工业 AI 和空的帮助条件。第二步返回林玥的 ID、姓名、匹配理由和偏好原话。第三步读取林玥的预置会话，保留 `data.messages[].content` 中的文本块。每页最多扫描三条原始消息，MCP 只返回角色为 `assistant` 且文本块里有 Q17 标记的消息。`has_more` 为真时，用同一会话的 `next_cursor` 续读；读完再查会返回空列表。相同游标可以重放。
+
+工作台使用其他端口时，在启动 Codex 的环境中设置 `FINANCING_DEMO_URL`，例如 `http://127.0.0.1:8766/mcp-demo`。启用了工作台密码时，在同一环境设置 `PARTNER_OWNER_PASSWORD`。模拟数据见 [项目和回复](examples/financing-mcp.json) 与 [投资人资料](examples/investors.json)。
+
 ## 记住投资偏好
 
 在工作台右上角选择「投资人」，打开「投资偏好」，用自己的话描述想看的项目，例如“看种子轮工业 AI，至少有一家付费试点，有制造业客户优先”。点「核对偏好」查看即将保存的原话，可以返回修改，也可以点「确认并记住」保存。

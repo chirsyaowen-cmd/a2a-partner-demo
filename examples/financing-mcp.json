@@ -1,0 +1,17 @@
+{
+  "project": {
+    "project_id": "00000000-0000-4000-8000-000000000001",
+    "revision": 1,
+    "introduction": "我们为工厂提供工业 AI 质检系统，目前正在寻求种子轮融资。",
+    "criteria": {"stages": "种子轮", "sectors": "工业 AI", "support": ""}
+  },
+  "threads": {
+    "msg-001": [
+      {"id": "turn-001", "role": "user", "content": [{"type": "text", "text": "Q17：林玥希望先了解哪些试点数据？"}]},
+      {"id": "turn-002", "role": "assistant", "content": [{"type": "text", "text": "Q170：另一项问题待确认。"}]},
+      {"id": "turn-003", "role": "assistant", "content": [{"type": "text", "text": "林玥的模拟回复"}, {"type": "text", "text": "Q17：请提供一条产线上的验证周期、漏检率和误报率。"}]},
+      {"id": "turn-004", "role": "assistant", "content": [{"type": "text", "text": "已记录产线验证问题。"}]},
+      {"id": "turn-005", "role": "assistant", "content": [{"type": "text", "text": "Q17 补充：如果有上线前后的同口径数据，我愿意讨论第二家工厂的试点。"}]}
+    ]
+  }
+}
