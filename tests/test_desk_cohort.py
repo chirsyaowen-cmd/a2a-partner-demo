@@ -31,6 +31,28 @@ class SecondDeskTest(unittest.IsolatedAsyncioTestCase):
     async def table(self, key):
         return (await self.guest.get("/workspace/cohort-session", params={"id":key})).json()
 
+    async def test_each_venue_entry_starts_fresh_and_old_link_keeps_the_chat(self):
+        async def enter():
+            response = await self.founder.get("/venue/desk-2")
+            self.assertEqual(response.headers["cache-control"], "no-store")
+            entry = httpx.URL(response.headers["location"]).params["entry"]
+            return entry, await self.post("open", entry=entry)
+
+        entry, first = await enter()
+        old = await self.post("decide", id=first["id"], decision="approved")
+        with patch("clarifications.model_json", return_value={"message": "两组原来的使用习惯是否相似？"}):
+            self.assertTrue(desk_cohort.respond(self.data))
+        second_entry, new = await enter()
+        self.assertNotEqual(entry, second_entry)
+        self.assertNotEqual(old["id"], new["id"])
+        self.assertEqual((new["decision"], new["summary"], new["turns"]), ("pending", None, []))
+        self.assertEqual(new, await self.post("open", entry=second_entry))
+        replay = await self.founder.get("/venue/desk-2", params={"session": old["id"]})
+        self.assertEqual(httpx.URL(replay.headers["location"]).params["session"], old["id"])
+        history = await self.table(old["id"])
+        self.assertEqual(history["summary"], old["summary"])
+        self.assertEqual(history["turns"][0]["investor"], "两组原来的使用习惯是否相似？")
+
     async def test_refusal_private_access_and_rounds(self):
         self.assertTrue((await self.founder.get("/venue/desk-2")).is_redirect)
         with patch("desk_cohort.aggregate") as read, patch("clarifications.model_json") as model:
