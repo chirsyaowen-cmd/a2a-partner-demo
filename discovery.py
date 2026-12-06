@@ -314,6 +314,9 @@ class Discovery:
             if not summary and (enabled or published) and not default_summary and not current.get("answers"):
                 raise ValueError("请填写允许分享的摘要。")
             criteria = _text(payload.get("criteria", current.get("criteria", "")), empty=True)
+            if ("previous_criteria" in payload and current.get("criteria", "") not in
+                    (payload["previous_criteria"], criteria)):
+                raise ValueError("这个项目的筛选需求已更新，请重新打开并核对。")
             fields = _fields(payload.get("fields", current.get("fields", {})))
             if "project_info" in payload:
                 if scope == "investor":

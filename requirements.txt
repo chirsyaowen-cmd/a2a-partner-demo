@@ -3,4 +3,6 @@ fastembed==0.9.1
 python-dotenv>=1,<2
 a2a-sdk[http-server,sqlite]==1.4.0
 uvicorn==0.55.0
+websockets>=15,<16
+python-socks[asyncio]>=2.4,<3
 mcp==1.30.0
