@@ -138,10 +138,9 @@ if(desk===2 && !params.has('room')){
 const handoff=desk===1 && params.get('mode')==='handoff' ? new DeskHandoff(params.get('session'),params.get('run'),()=>draw()) : null;
 const researchRun=params.get('run');
 const research=researchTable?new DeskResearch(researchRun):null;
-const title=research?'梅卡曼德机器人 × 演示投资人':'拾页工作室 × 栖木资本';
+const title=research?'梅卡曼德机器人 × 投资人':'拾页工作室 × 栖木资本';
 const initial=research?{
- table:[{who:'notice',text:'演示会谈 · 梅卡曼德机器人'},
-        {who:'founder',text:'这次聊仓储里的纸箱拆垛。可以从公开产品资料了解机器人怎样识别和抓取纸箱。'},
+ table:[{who:'founder',text:'这次聊仓储里的纸箱拆垛。可以从公开产品资料了解机器人怎样识别和抓取纸箱。'},
         {who:'investor',text:'我来查还有哪些供应商做同一件事。点我的头像，在私聊里发“帮我查”。'}],
  private:documentPreview
   ? [{who:'investor',text:'我整理了一份试点验收清单。',documentPreview:true}]
@@ -159,7 +158,7 @@ const initial=research?{
   {who:'investor',text:'值得继续聊。我想当面确认：是改写让人回来，还是这些家庭本来就更爱讲故事？'}],
  private:[{who:'investor',text:'我刚和拾页核对了回访数据。还有一个问题：竞品也允许家长改写故事吗？需要我查一下吗？'}]
 };
-const names=handoff?{founder:'创业者代理',investor:'我的投资人代理',self:'我'}:research?{founder:'项目代理（演示）',investor:'我的投资人 Agent',self:'我'}:
+const names=handoff?{founder:'创业者代理',investor:'我的投资人代理',self:'我'}:research?{founder:'项目 Agent',investor:'我的投资人 Agent',self:'我'}:
  {founder:'拾页 · 创业者代理',investor:'栖木 · 投资人代理',self:'我'};
 const researchCache=researchRun?'linjian-desk-three-'+researchRun:'linjian-chat-mech-mind-v1';
 const cacheKey=handoff?'linjian-desk-one-'+(handoff.id||handoff.run||'private'):research?researchCache:'linjian-chat-prototype-v2'+(desk===1?'':'-desk-'+desk);
@@ -297,7 +296,7 @@ function draw(newMessage=null){
  const messages=el('messages');messages.replaceChildren();el('empty').hidden=!blocked;
  if(!blocked){
   const privateResearch=research && room==='private';
-  if(!privateResearch)messages.append(node('li','mark',research?tableLabel:'今天'));
+  if(!research)messages.append(node('li','mark','今天'));
   const seed=(waiting&&room==='private')?[{who:'investor',text:'我在这里。你可以先留下希望我向对方了解的问题。'}]:initial[room];
   const thread=privateResearch?research.messages.flatMap(turn=>{
    const time=new Date(turn.at).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});

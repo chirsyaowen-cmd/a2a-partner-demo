@@ -51,7 +51,7 @@ class ResearchTest(unittest.IsolatedAsyncioTestCase):
         url = httpx.URL(response.headers["location"])
         self.assertEqual(url.host, host)
         self.assertEqual(url.path, "/assets/venue/chat.html")
-        self.assertEqual(url.fragment, "private")
+        self.assertEqual(url.fragment, "table")
         self.assertEqual((url.params["desk"], url.params["mode"]), ("3", "research"))
         return f"{research.DEMO_CONTEXT}/{UUID(url.params['run'])}"
 

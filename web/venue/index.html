@@ -1045,8 +1045,8 @@ const cohortRoom={id:"demo/shiyue-cohort",founder:"拾页工作室",investor:"�
   messages:[{role:"founder",text:"我们按家庭第一次讲故事的用法做了回访。"}]};
 slots[cohortSeat]=cohortRoom;
 const researchSeat=2;
-const researchRoom={id:"demo/mech-mind",founder:"梅卡曼德机器人",investor:"演示投资人",status:"联网研究演示",
-  messages:[{role:"investor",text:"在私聊里查这个项目和竞品的公开资料。"}]};
+const researchRoom={id:"demo/mech-mind",founder:"梅卡曼德机器人",investor:"投资人",status:"项目研究",
+  messages:[{role:"investor",text:"我来查还有哪些供应商做同一件事。点我的头像，在私聊里发“帮我查”。"}]};
 slots[researchSeat]=researchRoom;
 const roles={founder:"创业者",investor:"投资人"};
 let dataState=connected?"loading":"offline",hovered=null;
@@ -1274,7 +1274,6 @@ function showState(){
     button.href=deskURL(i);
     button.classList.toggle("occupied",Boolean(slots[i]));
     button.setAttribute("aria-label","洽谈 "+numberOf(i)+"，"+(i===researchSeat?"梅卡曼德，":"")+describe(slots[i])+"，查看两位代理的聊天");
-    if(connected && i===researchSeat)button.setAttribute("aria-label","洽谈 03，梅卡曼德，打开项目研究私聊");
     if(connected && i===0){
       const unread=slots[i]===discoveryRoom && discoveryRoom.unread===true;
       button.querySelector(".desk-unread").hidden=!unread;

@@ -51,7 +51,7 @@ from memory_demo import LABELS, ROOT, preferences
 
 
 PARTICIPANT_ROLES = ("investor", "founder")
-RESEARCH_DESK_CHAT = "/assets/venue/chat.html?desk=3&mode=research#private"
+RESEARCH_DESK_CHAT = "/assets/venue/chat.html?desk=3&mode=research"
 
 
 @dataclass(frozen=True)
@@ -230,7 +230,7 @@ def workspace(config, port):
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     async def open_research_desk(request):
-        destination = str(URL(RESEARCH_DESK_CHAT).include_query_params(run=str(uuid4())))
+        destination = str(URL(RESEARCH_DESK_CHAT + "#table").include_query_params(run=str(uuid4())))
         if config.investor_endpoints:
             with closing(sqlite3.connect(profile)) as db:
                 role = db.execute("SELECT participant_role FROM profile WHERE id=1").fetchone()
@@ -242,7 +242,7 @@ def workspace(config, port):
     async def workbench_page(request):
         if (request.query_params.get("research") == project_research.DEMO_CONTEXT or
                 request.query_params.get("room") == "agent/research/" + project_research.DEMO_CONTEXT):
-            return RedirectResponse(RESEARCH_DESK_CHAT)
+            return RedirectResponse(RESEARCH_DESK_CHAT + "#private")
         return FileResponse(ROOT / "web/index.html")
 
     async def venue_snapshot(request):
