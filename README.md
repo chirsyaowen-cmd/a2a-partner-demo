@@ -162,6 +162,44 @@ python scripts/eval_quality_multiturn.py --env-file .env --output /tmp/quality-m
 
 安装 `requirements.txt` 的依赖并启动 8770 工作台后，在已信任的本项目中打开 Codex。项目配置 [`.codex/config.toml`](.codex/config.toml) 会启动 stdio 服务 `financing_demo`。工具通过 HTTP 读取工作台的 `/mcp-demo` 模拟接口，包含项目介绍、投资人资料、会话和 Gmail 收件箱。全部数据均为演示数据，可以离线使用。
 
+### 可以直接复制的提问
+
+**按项目方向找投资人**
+
+```text
+用 financing_demo 读取我当前项目的筛选条件，再找匹配的投资人。告诉我匹配理由，并引用投资人的偏好原话。
+```
+
+模拟项目是种子轮工业 AI，预期找到林玥。接着在同一聊天里问下面这句，预期会找到周衡。
+
+```text
+保持工业 AI 方向，把融资阶段改成成长期，再查一次。现在匹配到谁？
+```
+
+**读完一场会话里的投资人回复**
+
+```text
+用 financing_demo 从头读取 msg-001，按游标翻到最后，把所有带 Q17 的投资人回复逐条原样列出来。
+```
+
+这句可以单独测试。预期有两条回复，第一条询问验证周期、漏检率和误报率，第二条提到第二家工厂的试点。
+
+**从模拟 Gmail 找邮件原话**
+
+```text
+用 financing_demo 查我的 Gmail。林玥要求我什么时候之前提交哪些试点数据？请给出邮件主题，并引用邮件原话。
+```
+
+预期找到《工业 AI 试点资料》。邮件要求在 12 月 7 日 18:00 前提交验证周期、样本量、漏检率和误报率。在同一聊天里可以继续问她后来的安排。
+
+```text
+她后来约了什么时候和第二家工厂开会？我要带什么材料？
+```
+
+预期找到另一封邮件《第二家工厂的试点安排》，约在 12 月 9 日 14:00 线上交流，需要准备换线所需时间和现场部署清单。
+
+### 工具与接口
+
 | MCP 工具 | HTTP 接口（相对于 `/mcp-demo`） | 示例输入 |
 | --- | --- | --- |
 | `get_project_criteria` | POST `/workspace/investor-criteria` | `{"project_id":"00000000-0000-4000-8000-000000000001","revision":1}`。省略参数使用同一份模拟介绍。 |
@@ -171,7 +209,7 @@ python scripts/eval_quality_multiturn.py --env-file .env --output /tmp/quality-m
 
 可以对 Codex 说「按我的项目方向找投资人，再把 msg-001 中全部带 Q17 的投资人回复读给我」。第一步返回种子轮、工业 AI 和空的帮助条件。第二步返回林玥的 ID、姓名、匹配理由和偏好原话。第三步读取林玥的预置会话，保留 `data.messages[].content` 中的文本块。每页最多扫描三条原始消息，MCP 只返回角色为 `assistant` 且文本块里有 Q17 标记的消息。`has_more` 为真时，用同一会话的 `next_cursor` 续读；读完再查会返回空列表。相同游标可以重放。
 
-**Gmail 演示**。可以对 Codex 说「用融资演示 MCP 查我的 Gmail。林玥要我几点前交哪些试点数据？请列出邮件主题并引用原话。」工具在本地三封模拟邮件中搜索，按收件时间从新到旧返回，正文在 `messages[].body`，响应中有 `simulated: true`。本例命中《工业 AI 试点资料》，截止时间为 12 月 7 日 18:00。也可以接着问「她后来约了什么时候和第二家工厂开会？」。
+Gmail 搜索按收件时间从新到旧返回模拟邮件，正文在 `messages[].body`，响应中有 `simulated: true`。
 
 工作台使用其他端口时，在启动 Codex 的环境中设置 `FINANCING_DEMO_URL`，例如 `http://127.0.0.1:8766/mcp-demo`。启用了工作台密码时，在同一环境设置 `PARTNER_OWNER_PASSWORD`。模拟数据见 [项目和回复](examples/financing-mcp.json) 与 [投资人资料](examples/investors.json)。
 
