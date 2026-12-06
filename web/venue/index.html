@@ -1040,6 +1040,10 @@ const slots=Array(4).fill(null),buttons=[];
 const discoveryRoom={id:"desk-one-investor",founder:"禾巡科技",investor:"我的投资人代理",status:"发现创业者",
   messages:[{role:"investor",text:"我找到了一位值得聊聊的创业者。"}]};
 if(connected)slots[0]=discoveryRoom;
+const cohortSeat=1;
+const cohortRoom={id:"demo/shiyue-cohort",founder:"拾页工作室",investor:"栖木资本",status:"经营数据核实",
+  messages:[{role:"investor",text:"改过故事的家庭，第 30 天更常回来吗？"}]};
+slots[cohortSeat]=cohortRoom;
 const researchSeat=2;
 const researchRoom={id:"demo/mech-mind",founder:"梅卡曼德机器人",investor:"演示投资人",status:"联网研究演示",
   messages:[{role:"investor",text:"点我的头像，私聊查这个项目和竞品的公开资料。"}]};
@@ -1196,7 +1200,7 @@ reduceMotion.addEventListener("change",e=>{stagePaused=e.matches;syncStage();});
 function makeSeats(){
   desks.forEach((_,i)=>{
     const button=element("a","meeting-seat");button.href=deskURL(i);
-    const sign="洽谈 "+numberOf(i)+(i===researchSeat?" · 梅卡曼德":"");
+    const sign="洽谈 "+numberOf(i)+(i===cohortSeat?" · 经营数据核实":i===researchSeat?" · 梅卡曼德":"");
     button.append(portrait(i,"founder"),portrait(i,"investor"),element("span","desk-sign",sign));
     if(connected && i===0){
       const unread=element("span","desk-unread","找到一个创业者");
@@ -1244,6 +1248,7 @@ function scheduleHide(){clearTimeout(closeTimer);closeTimer=setTimeout(hidePrevi
 function deskURL(i){
   const room=slots[i];
   if(room===discoveryRoom)return "/venue/desk-1";
+  if(i===cohortSeat)return connected?"/venue/desk-2":"./desk-two.html";
   const target=new URL(connected ? "/assets/venue/chat.html" : "./chat.html", location.href);
   target.searchParams.set("desk", String(i+1));
   if(i===researchSeat){
@@ -1261,8 +1266,9 @@ preview.addEventListener("focus",()=>clearTimeout(closeTimer));
 preview.addEventListener("blur",scheduleHide);
 document.addEventListener("keydown",e=>{if(e.key==="Escape")hidePreview();});
 function showState(){
-  const total=slots.filter(room=>room && room!==researchRoom && room!==discoveryRoom).length;
-  byId("attendance").textContent=dataState==="ready"?total+" 桌会谈 · "+(slots.includes(discoveryRoom)?"2":"1")+" 桌演示":emptyStatus();
+  const demos=slots.filter(room=>[cohortRoom,researchRoom,discoveryRoom].includes(room)).length;
+  const total=slots.filter(Boolean).length-demos;
+  byId("attendance").textContent=dataState==="ready"?total+" 桌会谈 · "+demos+" 桌演示":emptyStatus();
   buttons.forEach((button,i)=>{
     button.href=deskURL(i);
     button.classList.toggle("occupied",Boolean(slots[i]));
@@ -1290,12 +1296,12 @@ async function refresh(){
     }
     const remaining=new Map(rooms.map(room=>[room.id,room]));
     slots.forEach((old,i)=>{
-      if((i===0 && first_desk) || i===researchSeat)return;
+      if((i===0 && first_desk) || i===researchSeat || i===cohortSeat)return;
       slots[i]=remaining.get(old?.id)||null;if(slots[i])remaining.delete(old.id);
     });
     for(const room of remaining.values()){const i=slots.indexOf(null);if(i>=0)slots[i]=room;}
     dataState="ready";
-  }catch{slots.fill(null);slots[0]=discoveryRoom;slots[researchSeat]=researchRoom;dataState="error";}
+  }catch{slots.fill(null);slots[0]=discoveryRoom;slots[cohortSeat]=cohortRoom;slots[researchSeat]=researchRoom;dataState="error";}
   finally{fetching=false;showState();if(!document.hidden)pollTimer=setTimeout(refresh,5000);}
 }
 function layoutMap(keepCenter=true){
