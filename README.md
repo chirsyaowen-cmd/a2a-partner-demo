@@ -213,6 +213,16 @@ Gmail 搜索按收件时间从新到旧返回模拟邮件，正文在 `messages[
 
 工作台使用其他端口时，在启动 Codex 的环境中设置 `FINANCING_DEMO_URL`，例如 `http://127.0.0.1:8766/mcp-demo`。启用了工作台密码时，在同一环境设置 `PARTNER_OWNER_PASSWORD`。模拟数据见 [项目和回复](examples/financing-mcp.json) 与 [投资人资料](examples/investors.json)。
 
+## 和代理用语音聊偏好
+
+在会场或融资工作台点「偏好对话」，也可以直接打开当前实例的 `/preferences`。点中央的「叮嘱我的偏好」并允许麦克风。尚未配置密钥时可在浏览器录音、回听，也可以直接输入文字。实时通话中可以边听边说，结束后核对原话再保存。投资人保存到工作台的投资偏好，创业者保存到当前项目的私有筛选需求。还没有身份或活动项目时，可以先保存为此浏览器的草稿。
+
+1. 在火山引擎豆包语音的「开通管理」开通**豆包实时语音模型 3.0（Seeduplex，全双工）**，在同一项目创建 API Key。[控制台指引](https://docs.volcengine.com/docs/doubao-voice/console-guidance?lang=zh) · [API Key 管理](https://console.volcengine.com/speech/new/setting/apikeys)
+2. 在项目根目录的 `.env` 添加 `DOUBAO_VOICE_API_KEY=你的密钥`。服务端在新通话时读取密钥；编辑文件后刷新页面即可。已有环境升级时运行 `.venv/bin/python -m pip install -r requirements.txt` 并重启工作台。
+3. 从 localhost 或 HTTPS 打开页面，看到底部「实时语音 · 豆包 Seeduplex」后开始通话。浏览器把麦克风音频发给本实例，由服务端与豆包实时收发；本地试听只在页面内保存临时录音。线上反向代理需要转发 `/workspace/preference-voice` 的 WebSocket 升级请求。[全双工接口文档](https://docs.volcengine.com/docs/doubao-voice/end-to-end-real-time-voice-full-duplex-version?lang=zh)
+
+旧版控制台的实时语音试用包绑定到领取额度的应用。使用试用包时，把该应用的 APP ID 和 Access Token 分别填入 `.env` 的 `DOUBAO_VOICE_APP_ID` 和 `DOUBAO_VOICE_ACCESS_TOKEN`，刷新页面即可。配置了应用凭证时，所有语音请求只使用该应用的额度。[旧版应用鉴权说明](https://docs.volcengine.com/docs/doubao-voice/old-version-console-authentication-reference-example?lang=zh)
+
 ## 记住投资偏好
 
 在工作台右上角选择「投资人」，打开「投资偏好」，用自己的话描述想看的项目，例如“看种子轮工业 AI，至少有一家付费试点，有制造业客户优先”。点「核对偏好」查看即将保存的原话，可以返回修改，也可以点「确认并记住」保存。

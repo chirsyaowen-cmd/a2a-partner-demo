@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <title>偏好对话 · 林间路演</title>
+  <link rel="stylesheet" href="/assets/venue/preferences.css">
+  <script type="module" src="/assets/venue/preferences.js"></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/" aria-label="林间路演，返回会场"><span class="mark" aria-hidden="true">林</span>林间路演</a>
+  <span class="crumb">我的代理</span>
+  <nav><a href="/workbench">融资工作台</a><a class="back" href="/">返回会场 <span aria-hidden="true">↗</span></a></nav>
+</header>
+<main>
+  <section class="conversation" aria-labelledby="title">
+    <div class="sculpture" aria-hidden="true">
+      <div id="voice-level"><img src="/assets/venue/preference-loop.webp" width="640" height="622" alt=""></div>
+    </div>
+    <p class="channel" id="interviewer">投资偏好访谈助手</p>
+    <h1 id="title">最近，你最想看什么样的项目？</h1>
+    <p id="description">可以从一个愿意见团队的项目说起，聊聊它哪里打动了你。</p>
+    <div id="start-controls">
+      <button id="start" class="primary" disabled>
+        <span class="wave-icon" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>叮嘱我的偏好
+      </button>
+      <button id="write" class="secondary" disabled>
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m5 15-1 5 5-1L20 8a2 2 0 0 0-4-4L5 15Z"/><path d="m14 6 4 4"/></svg>用文字叮嘱
+      </button>
+    </div>
+    <div id="call-controls" hidden>
+      <span class="clock" id="clock">00:00</span>
+      <button id="finish" class="primary"><span class="stop-icon" aria-hidden="true"></span>结束并核对</button>
+    </div>
+    <ol id="lines" class="lines" aria-label="本次对话" hidden></ol>
+    <form id="review" hidden>
+      <audio id="playback" aria-label="试听刚才的录音" controls hidden></audio>
+      <label for="draft">要记住的偏好</label>
+      <textarea id="draft" rows="4" placeholder="例如，我看种子轮工业软件，至少要有一家工厂在实际使用。" required></textarea>
+      <p id="destination"></p>
+      <div class="form-actions"><button id="cancel" type="button" class="plain">返回</button><button class="primary" id="save">确认并记住</button></div>
+    </form>
+    <p id="notice" class="notice" role="status"></p>
+    <button id="reload" class="plain" hidden>重新载入</button>
+  </section>
+</main>
+<footer><span id="service-state">正在查看语音服务…</span><span>确认后保存偏好</span></footer>
+</body>
+</html>

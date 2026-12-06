@@ -41,10 +41,11 @@ import model_usage
 import venue
 import desk_handoff
 import desk_cohort
+import preference_voice
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.datastructures import URL
 from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
-from starlette.routing import Route
+from starlette.routing import Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 
 from invitation_demo import STATUS_TEXT, WAITING, candidate_app, deliver, peer_client, reply_locally
@@ -177,6 +178,16 @@ def workspace(config, port):
 
     app.router.lifespan_context = lifespan
 
+    def owner_access(headers):
+        if not config.password:
+            return True
+        auth = headers.get("authorization", "")
+        try:
+            login = base64.b64decode(auth[6:], validate=True) if auth.startswith("Basic ") else b""
+        except (ValueError, binascii.Error):
+            return False
+        return secrets.compare_digest(login, f"owner:{config.password}".encode())
+
     async def check_access(request, call_next):
         path = request.url.path
         if path == "/a2a":
@@ -185,15 +196,9 @@ def workspace(config, port):
             ):
                 return PlainTextResponse("需要对端凭据", 401)
         elif path != "/.well-known/agent-card.json":
-            if config.password:
-                auth = request.headers.get("authorization", "")
-                try:
-                    login = base64.b64decode(auth[6:], validate=True) if auth.startswith("Basic ") else b""
-                except (ValueError, binascii.Error):
-                    login = b""
-                if not secrets.compare_digest(login, f"owner:{config.password}".encode()):
-                    return PlainTextResponse("请使用此工作台的账户登录", 401,
-                                             headers={"WWW-Authenticate": 'Basic realm="Partner workspace"'})
+            if not owner_access(request.headers):
+                return PlainTextResponse("请使用此工作台的账户登录", 401,
+                                         headers={"WWW-Authenticate": 'Basic realm="Partner workspace"'})
             if request.method == "POST" and request.headers.get("x-workspace-action") != "1":
                 return PlainTextResponse("请从本工作台发起操作", 403)
         with model_usage.context(config.data, "工作台", daily_budget=None):
@@ -210,6 +215,36 @@ def workspace(config, port):
 
     async def home(request):
         return FileResponse(ROOT / "web/venue/index.html")
+
+    async def preference_page(request):
+        return FileResponse(ROOT / "web/venue/preferences.html")
+
+    async def preference_context(request):
+        with discovery_store.database(config.data) as db:
+            db.execute("BEGIN")
+            role = db.execute("SELECT participant_role FROM profile WHERE id=1").fetchone()
+            target = dict(scope=None, label="此浏览器的偏好草稿", preference=None)
+            if role and role[0] == "investor":
+                row = db.execute("SELECT preference,screening_enabled FROM investor_memory WHERE id=1").fetchone()
+                target = dict(scope="investor", label="工作台的投资偏好", preference=row[0] if row else None,
+                              screening_enabled=bool(row and row[1]))
+            elif role and role[0] == "founder":
+                project = db.execute("""SELECT p.project_id,n.name FROM projects p
+                                        JOIN project_names n ON n.id=p.project_id WHERE p.active=1""").fetchone()
+                if project:
+                    scope = "project:" + project[0]
+                    row = db.execute("SELECT criteria FROM discovery_settings WHERE scope=?", (scope,)).fetchone()
+                    target = dict(scope=scope, label=f"「{project[1]}」的私有筛选需求", preference=row[0] if row else "")
+        return JSONResponse(dict(**target, live=bool(preference_voice.auth_headers()), role=role[0] if role else None),
+                            headers={"Cache-Control": "no-store"})
+
+    async def preference_call(socket):
+        allowed = {config.public_url, f"http://127.0.0.1:{port}", f"http://localhost:{port}", f"http://[::1]:{port}"}
+        if not owner_access(socket.headers) or socket.headers.get("origin") not in allowed:
+            return await socket.close(code=1008)
+        with discovery_store.database(config.data) as db:
+            role = db.execute("SELECT participant_role FROM profile WHERE id=1").fetchone()
+        await preference_voice.serve(socket, founder=bool(role and role[0] == "founder"))
 
     async def start_first_desk(request):
         return RedirectResponse(f"/assets/venue/chat.html?desk=1&mode=handoff&run={uuid4()}",
@@ -786,6 +821,8 @@ def workspace(config, port):
 
     app.add_middleware(BaseHTTPMiddleware, dispatch=check_access)
     app.routes.extend([Route("/", home), Route("/workbench", workbench_page),
+                       Route("/preferences", preference_page), Route("/workspace/preference-context", preference_context),
+                       WebSocketRoute("/workspace/preference-voice", preference_call),
                        Route("/venue/desk-1", start_first_desk),
                        Route("/venue/desk-2", second_desk), Route("/workspace/cohort-session", cohort_session),
                        Route("/venue/desk-3", open_research_desk),
