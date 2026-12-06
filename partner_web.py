@@ -211,6 +211,8 @@ def workspace(config, port):
 
     async def second_desk(request):
         target = request.url.replace(path="/assets/venue/desk-two.html")
+        if not request.query_params.get("session"):
+            target = target.replace_query_params(entry=str(uuid4()))
         return RedirectResponse(str(target), headers={"Cache-Control": "no-store"})
 
     async def cohort_session(request):

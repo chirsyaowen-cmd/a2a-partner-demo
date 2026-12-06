@@ -107,6 +107,7 @@ function accept(result, view) {
   }
   session = result.id;
   const url = new URL(location.href);
+  url.searchParams.delete('entry');
   url.searchParams.set('session', session);
   if (view) url.hash = view;
   if (!result.is_founder && url.hash === '#private') url.hash = 'table';
@@ -119,7 +120,7 @@ async function load() {
   if (busy) return;
   const revision = ++version;
   try {
-    const result = session ? await request('session?id=' + encodeURIComponent(session)) : await request('open', {});
+    const result = session ? await request('session?id=' + encodeURIComponent(session)) : await request('open', {entry:params.get('entry')});
     if (revision !== version) return;
     accept(result);
     showError();
@@ -173,6 +174,8 @@ if (location.protocol === 'file:') {
   const link = element('a', '进入本机工作台的第二桌');
   link.href = 'http://127.0.0.1:18794/venue/desk-2';
   byId('loading').after(link);
+} else if (!session && !params.get('entry')) {
+  location.replace('/venue/desk-2' + location.hash);
 } else {
   document.addEventListener('visibilitychange', () => {
     clearTimeout(timer);

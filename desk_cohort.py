@@ -5,7 +5,7 @@ import hashlib
 import json
 import logging
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import clarifications
 import model_usage
@@ -95,7 +95,12 @@ def aggregate(path):
 def action(data, operation, payload, owner):
     with database(data) as db:
         db.execute("BEGIN IMMEDIATE")
-        if operation == "cohort-open":
+        if operation == "cohort-open" and payload.get("entry") is not None:
+            # 同一次入场重试时打开原桌，同一入场链接在别人的浏览器里不能取得创始人权限。
+            key = str(uuid5(UUID(str(payload["entry"])), owner))
+            db.execute("""INSERT INTO desk_two_sessions(id,owner,sample) VALUES(?,?,0)
+                          ON CONFLICT(id) DO NOTHING""", (key, owner))
+        elif operation == "cohort-open":
             key = open_session(db, owner)
         else:
             key = str(UUID(str(payload.get("id"))))
