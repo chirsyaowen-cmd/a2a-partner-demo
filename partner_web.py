@@ -50,6 +50,7 @@ from memory_demo import LABELS, ROOT, preferences
 
 
 PARTICIPANT_ROLES = ("investor", "founder")
+RESEARCH_DESK_CHAT = "/assets/venue/chat.html?desk=3&mode=research#private"
 
 
 @dataclass(frozen=True)
@@ -225,10 +226,20 @@ def workspace(config, port):
             return JSONResponse({"error": str(exc)}, 404)
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
+    async def open_research_desk(request):
+        destination = RESEARCH_DESK_CHAT
+        if config.investor_endpoints:
+            with closing(sqlite3.connect(profile)) as db:
+                role = db.execute("SELECT participant_role FROM profile WHERE id=1").fetchone()
+            if role != ("investor",):
+                investor_url = next(iter(config.investor_endpoints.values()))
+                destination = investor_url + destination
+        return RedirectResponse(destination, headers={"Cache-Control": "no-store"})
+
     async def workbench_page(request):
         if (request.query_params.get("research") == project_research.DEMO_CONTEXT or
                 request.query_params.get("room") == "agent/research/" + project_research.DEMO_CONTEXT):
-            return RedirectResponse("/assets/venue/chat.html?desk=3&mode=research#private")
+            return RedirectResponse(RESEARCH_DESK_CHAT)
         return FileResponse(ROOT / "web/index.html")
 
     async def venue_snapshot(request):
@@ -770,6 +781,7 @@ def workspace(config, port):
     app.routes.extend([Route("/", home), Route("/workbench", workbench_page),
                        Route("/venue/desk-1", start_first_desk),
                        Route("/venue/desk-2", second_desk), Route("/workspace/cohort-session", cohort_session),
+                       Route("/venue/desk-3", open_research_desk),
                        Route("/workspace", snapshot), Route("/workspace/venue", venue_snapshot),
                        Route("/workspace/research-progress", research_status),
                        Route("/workspace/desk-session", desk_session),

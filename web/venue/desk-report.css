@@ -1,0 +1,224 @@
+:root {
+  --doc-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z'/%3E%3Cpath d='M14 3v5h5M9 13h6M9 17h4'/%3E%3C/svg%3E");
+  --sheet-canvas: #f8f8f7;
+  --sheet-edge: #e6e7e5;
+  --quiet-edge: #ebecea;
+  --quiet-fill: #f3f4f2;
+}
+
+.message-body.report-reply {
+  width: min(660px, calc(100% - 44px));
+  max-width: none;
+  overflow-wrap: anywhere;
+}
+.report-reply .report-finding, .report-reply .report-ending {
+  margin: 8px 0 14px;
+  line-height: 1.65;
+}
+.report-ending strong {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* 消息里的报告文件卡 */
+.report-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid var(--quiet-edge);
+  border-radius: 12px;
+  background: #fff;
+  text-align: left;
+  transition: background-color .15s ease, border-color .15s ease;
+}
+.report-card:hover { background: #fafaf9; border-color: #e1e3e0; }
+.report-card:active { background: var(--quiet-fill); }
+.report-card .document-icon {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  color: var(--pine);
+  background: var(--quiet-fill);
+}
+.report-card .document-icon::before, .report-viewer #panel-title::before {
+  content: "";
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 0;
+  background: currentColor;
+  -webkit-mask: var(--doc-glyph) center / contain no-repeat;
+  mask: var(--doc-glyph) center / contain no-repeat;
+}
+.report-card .document-icon::before { width: 22px; height: 22px; }
+.report-file { display: grid; gap: 1px; min-width: 0; }
+.report-file strong {
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 400;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.report-file small { color: var(--muted); font-size: 13px; }
+.report-open {
+  flex: none;
+  margin-left: auto;
+  padding: 4px 12px;
+  border: 1px solid #e2e4e1;
+  border-radius: 9px;
+  background: #fff;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+/* 右侧报告预览：文件标签 + 画布上的一页纸 */
+.chat { --report-width: clamp(370px, 49%, 800px); }
+.panel.report-viewer {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: var(--report-width);
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--sheet-canvas);
+}
+.report-viewer > header {
+  flex: none;
+  height: var(--head-height);
+  padding: 0 16px;
+  background: #fff;
+}
+.report-viewer .panel-tab {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  height: 34px;
+  padding: 0 3px 0 10px;
+  border-radius: 10px;
+  background: var(--quiet-fill);
+}
+.report-viewer #panel-title {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 34px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.report-viewer #panel-title::before {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  margin-right: 7px;
+  vertical-align: -3px;
+  background: var(--pine);
+}
+.report-viewer #close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-left: 6px;
+  padding: 0;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 17px;
+  line-height: 1;
+}
+.report-viewer #close:hover { background: #e5e7e4; color: var(--ink); }
+
+#desk-report {
+  flex: 1;
+  min-height: 0;
+  padding: 4px clamp(16px, 4%, 32px) 40px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.report-paper {
+  max-width: 760px;
+  aspect-ratio: 1 / 1.414;
+  margin: 0 auto;
+  padding: clamp(28px, 8%, 68px) clamp(24px, 9%, 76px);
+  background: #fff;
+  border: 1px solid var(--sheet-edge);
+  overflow-wrap: anywhere;
+}
+.report-paper h3 { margin: 0; font-size: 22px; font-weight: 650; line-height: 1.4; letter-spacing: -.01em; }
+.report-paper .report-date { margin: 6px 0 0; font-size: 12.5px; color: var(--muted); }
+.report-section { margin-top: 30px; }
+.report-section h4 { margin: 0; font-size: 15px; font-weight: 650; }
+.report-section p, .report-note { margin: 8px 0 0; font-size: 14.5px; line-height: 1.85; white-space: pre-wrap; }
+.report-note { color: var(--muted); }
+
+.report-evidence { margin-top: 6px; font-size: 13px; }
+.report-evidence summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: -7px;
+  padding: 2px 8px 2px 7px;
+  border-radius: 6px;
+  color: var(--muted);
+  list-style: none;
+  cursor: pointer;
+  transition: background-color .15s ease, color .15s ease;
+}
+.report-evidence summary::-webkit-details-marker { display: none; }
+.report-evidence summary::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+  transition: transform .15s ease;
+}
+.report-evidence[open] summary::after { transform: translateY(-2px) rotate(45deg); }
+.report-evidence summary:hover { background: var(--quiet-fill); color: var(--ink); }
+.report-evidence blockquote {
+  margin: 8px 0 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f7f8f6;
+  color: #4a544f;
+  line-height: 1.75;
+  white-space: pre-wrap;
+}
+.report-evidence a {
+  color: var(--muted);
+  font-size: 12.5px;
+  text-decoration: underline;
+  text-decoration-color: #c9cfca;
+  text-underline-offset: 3px;
+}
+.report-evidence a:hover { color: var(--pine); text-decoration-color: currentColor; }
+
+@media (prefers-reduced-motion: reduce) {
+  .report-card, .report-evidence summary, .report-evidence summary::after { transition: none; }
+}
+@media (min-width: 841px) {
+  .chat:has(.report-viewer:not([hidden])) > .head { right: var(--report-width); }
+}
+@media (max-width: 840px) {
+  .chat:has(.report-viewer:not([hidden])) :is(.head, .column) { display: none; }
+  .panel.report-viewer {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .report-viewer > header { padding: 0 12px; }
+  #desk-report { padding: 0 12px 24px; }
+}

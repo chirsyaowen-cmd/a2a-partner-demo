@@ -45,16 +45,25 @@
 .send-message svg{width:20px;height:20px}.send-message:enabled:hover:not(:active){background:#f2f2f2}.send-message:disabled{color:#a6a6a6;opacity:1}
 .meta{color:var(--muted);font-size:12px}
 .send{font-size:13px;font-weight:650;background:var(--pine);color:white;border-radius:6px;padding:5px 17px}.send:disabled{background:#dce4dc;opacity:1;color:#758577}.quote-draft{display:flex;align-items:center;justify-content:space-between;background:#f3f5ef;border-radius:5px;padding:3px 7px;margin-bottom:5px;font-size:12px;color:var(--muted)}
-.panel{width:min(32%,350px);min-width:246px;border-left:1px solid var(--edge);background:#fafbf7;padding:calc(var(--head-height) + 19px) 19px 19px;overflow:auto}.panel header{display:flex;align-items:center;justify-content:space-between}.panel h2{font-size:17px;margin:0}.panel h3{font-size:15px;margin:19px 0 7px}.panel p{font-size:14px}.panel table{font-size:14px;width:100%;border-collapse:collapse}.panel td,.panel th{text-align:left;padding:7px 1px;border-bottom:1px solid var(--edge)}.panel th:last-child,.panel td:last-child{text-align:right}.panel .meta{font-size:12px}.empty{text-align:center;margin:12vh auto;color:var(--muted)}.empty h2{font-size:18px;color:var(--ink)}.empty p{font-size:14px}.shade{display:none}
+.panel{width:min(32%,350px);min-width:246px;border-left:1px solid var(--edge);background:#fafbf7;padding:calc(var(--head-height) + 19px) 19px 19px;overflow:auto}.panel header{display:flex;align-items:center;justify-content:space-between}.panel-tab{display:contents}.panel h2{font-size:17px;margin:0}.panel h3{font-size:15px;margin:19px 0 7px}.panel p{font-size:14px}.panel table{font-size:14px;width:100%;border-collapse:collapse}.panel td,.panel th{text-align:left;padding:7px 1px;border-bottom:1px solid var(--edge)}.panel th:last-child,.panel td:last-child{text-align:right}.panel .meta{font-size:12px}.empty{text-align:center;margin:12vh auto;color:var(--muted)}.empty h2{font-size:18px;color:var(--ink)}.empty p{font-size:14px}.shade{display:none}
 @media(max-width:760px){.nav-dock{display:contents}.nav-handle,.sidebar{display:none}.mobile-nav{display:inline-flex}.app{--head-height:64px}.head{gap:7px}.list-head h2,.head h1{font-size:16px}.head .pair,.head>.avatar{display:none}.head .end{gap:0}.app.nav-open .sidebar{display:flex;position:absolute;inset:0 auto 0 0;z-index:8;width:min(80vw,290px)}.app.nav-open .shade{display:block;position:absolute;inset:0;z-index:7;background:#17251c50}.panel{position:absolute;bottom:0;left:0;padding:19px;width:100%;max-height:66dvh;z-index:6;box-shadow:0 -5px 28px #22332926;border-radius:14px 14px 0 0;border:1px solid var(--edge)}.message-body{max-width:80%}.line{gap:7px}.reply{display:none}}
 .venue-home{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:34px;padding:4px 9px;border-radius:6px;color:var(--muted);font-size:13px;white-space:nowrap}.venue-home:hover,.venue-home:focus-visible{background:var(--soft);color:var(--pine)}.venue-home:active{background:#e6ece6}.venue-home svg{width:16px;height:16px}.room-heading{min-width:0}.room-heading h1{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.example-link{display:inline-block;margin-top:10px;text-decoration:underline}
-.research-bubble strong{display:block}.research-bubble p{margin:.18em 0}.research-bubble strong:not(:first-child){margin-top:.85em}
-#research-source blockquote{margin:1em 0;padding-left:.8em;border-left:2px solid var(--pine);white-space:pre-wrap}
-#research-source a,.research-access{color:var(--pine);text-decoration:underline;text-underline-offset:3px}
+.research-access{color:var(--pine);text-decoration:underline;text-underline-offset:3px}
+.document-card{display:grid;grid-template-columns:36px minmax(0,1fr) auto;align-items:center;gap:10px;width:min(100%,350px);margin-top:8px;padding:10px;border:1px solid #d7dfd6;border-radius:9px;background:#fff;text-align:left;white-space:normal;line-height:1.4}
+.document-card:hover,.document-card:focus-visible{border-color:#8fa794;background:#f7faf6}
+.document-icon{height:36px;display:grid;place-items:center;border-radius:7px;background:#eaf2e9;color:var(--pine)}
+.document-icon::before{content:"";width:13px;height:16px;border:1.5px solid;border-radius:2px;background:linear-gradient(currentColor,currentColor) 3px 5px/7px 1px no-repeat,linear-gradient(currentColor,currentColor) 3px 9px/7px 1px no-repeat}
+.document-card strong,.document-card small{display:block}
+.document-card strong{font-size:14px;font-weight:650}
+.document-card small{margin-top:3px;color:var(--muted);font-size:12px}
+.document-open{font-size:12px;color:var(--pine)}
+#document-preview dl{margin:16px 0;font-size:14px}
+#document-preview dt{font-weight:650}
+#document-preview dd{margin:4px 0 14px;color:var(--muted);line-height:1.55}
 .avatar[data-private]:hover{box-shadow:0 0 0 2px var(--pine)}
 .handoff-action{display:block;margin-top:9px}
 .room-unread{margin-left:auto;flex:none;min-width:19px;height:19px;padding:0 5px;border-radius:10px;background:#ad4039;color:white;font:650 12px/19px system-ui;text-align:center}
-</style></head><body>
+</style><link rel="stylesheet" href="./desk-report.css"></head><body>
 <div class="app" id="app"><div class="nav-dock" id="nav-dock">
 <button type="button" class="nav-handle" id="nav-handle" aria-label="打开会话列表" aria-controls="sidebar" aria-expanded="false"><span aria-hidden="true">›</span></button>
 <aside class="sidebar" id="sidebar" inert><header class="list-head"><h2>消息</h2></header><nav class="rooms" aria-label="会话列表">
@@ -66,11 +75,27 @@
 <div class="stage"><div class="column"><div class="log" id="log" aria-label="聊天记录"><ol id="messages"></ol><div id="empty" class="empty" hidden><h2>这张桌还在等双方入席</h2><p>会谈接通后，从会场点桌卡即可查看。</p><a class="example-link" href="?mode=demo&amp;desk=1">体验示例群聊</a></div></div>
 <form class="composer" id="composer"><div class="editor"><div class="quote-draft" id="replying" hidden><span id="reply-text"></span><button type="button" id="drop-reply" aria-label="取消引用">×</button></div><div class="compose-row"><textarea id="draft" aria-label="消息内容" placeholder="发到本桌…" rows="1"></textarea>
 <button type="submit" class="send-message" id="send" aria-label="发送消息" title="发送消息（Enter 发送，Shift + Enter 换行）" disabled><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 17-7-6 18-3.4-7.6L3 10Z"/><path d="m10.6 13.4 5.9-6.2"/></svg></button></div><span id="typing-beam" class="typing-beam" aria-hidden="true"></span></div><p class="send-error" id="send-error" role="alert" hidden></p></form></div>
-<aside class="panel" id="panel" hidden><header><h2 id="panel-title" tabindex="-1"></h2><button class="tool" id="close" aria-label="关闭侧栏">×</button></header>
+<aside class="panel" id="panel" hidden><header><div class="panel-tab"><h2 id="panel-title" tabindex="-1"></h2><button class="tool" id="close" aria-label="关闭侧栏">×</button></div></header>
 <section id="cohort" hidden><p class="meta">本桌已获授权 · 匿名汇总</p><h3>首次改写与第 30 天回访</h3><table><thead><tr><th>首次使用</th><th>回访 / 样本</th></tr></thead><tbody><tr><td>亲手改写</td><td>40 / 100</td></tr><tr><td>直接用成品</td><td>12 / 100</td></tr></tbody></table><p class="meta">来源：拾页工作室模拟行为数据。分享范围仅限本桌。</p></section>
 <section id="rival" hidden><p class="meta">我的代理 · 仅自己可见</p><h3>绘本屋 · 示例产品说明</h3><p>“家长可以替换故事中的角色，并逐页调整情节。”</p><p class="meta">虚构摘录，用于演示竞品检索。</p></section>
-<section id="research-source" hidden></section>
+<section id="desk-report" hidden></section>
+<section id="document-preview" hidden>
+  <h3>纸箱拆垛试点验收清单</h3>
+  <p class="meta">示例文档</p>
+  <dl>
+    <dt>运行节拍</dt><dd>记录每小时处理箱数，以及统计期间的停机时长。</dd>
+    <dt>首次抓取成功率</dt><dd>记录测试箱数与首次抓取成功数，覆盖不同尺寸和堆叠方式。</dd>
+    <dt>异常恢复</dt><dd>记录遇到破损箱或抓取失败时，是否需要人工介入，以及恢复耗时。</dd>
+  </dl>
+</section>
 <section id="pending" hidden><p id="task-copy"></p><button class="send" id="accept">接受邀约</button></section></aside></div></main></div>
+<template id="sample-document-card">
+  <button type="button" class="document-card" aria-controls="panel">
+    <span class="document-icon" aria-hidden="true"></span>
+    <span><strong>纸箱拆垛试点验收清单</strong><small>示例文档 · 3 项检查</small></span>
+    <span class="document-open">预览</span>
+  </button>
+</template>
 <script src="../chat-motion.js"></script>
 <script src="../research-progress.js"></script>
 <script src="./desk-research.js"></script>
@@ -78,6 +103,7 @@
 <script>
 'use strict';
 const el=id=>document.getElementById(id);
+const node=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt)n.textContent=txt;return n};
 const desktopHover=matchMedia('(min-width:761px) and (any-hover:hover)');
 const dock=el('nav-dock');
 let hideNavTimer;
@@ -124,6 +150,7 @@ const desk=/^[1-4]$/.test(params.get('desk')) ? Number(params.get('desk')) : 1;
 const tableLabel='洽谈 '+String(desk).padStart(2,'0');
 const tableName=document.querySelector('[data-room="table"] strong');
 const researchTable=desk===3 && (params.get('mode')==='research' || !params.has('room'));
+const documentPreview=researchTable && params.get('preview')==='document';
 const live=params.get('mode')==='live' && !researchTable;
 document.title=tableLabel+' · 林间路演';
 const replyOutput=new ChatReplyOutput(el("log"));
@@ -217,7 +244,9 @@ const initial=research?{
  table:[{who:'notice',text:'演示会谈 · 梅卡曼德机器人'},
         {who:'founder',text:'这次聊仓储里的纸箱拆垛。可以从公开产品资料了解机器人怎样识别和抓取纸箱。'},
         {who:'investor',text:'我来查还有哪些供应商做同一件事。点我的头像，在私聊里发“帮我查”。'}],
- private:[{who:'investor',text:'你正在看梅卡曼德机器人。发“帮我查”，我会查项目和竞品的公开资料。'}]
+ private:documentPreview
+  ? [{who:'investor',text:'我整理了一份试点验收清单。',documentPreview:true}]
+  : [{who:'investor',text:'你正在看梅卡曼德机器人。发“帮我查”，我会查项目和竞品的公开资料。'}]
 }:{
  table:[
   {who:'founder',text:'我们做亲子故事创作，家长可以把家里发生的小事编成孩子自己的绘本。'},
@@ -266,13 +295,17 @@ log.addEventListener('scroll',()=>{
 },{passive:true});
 header.addEventListener('focusin',revealHeader);
 
-const node=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt)n.textContent=txt;return n};
 function closeMenu(){el('menu').hidden=true;el('more').setAttribute('aria-expanded','false')}
-function closePanel(restore=false){el('panel').hidden=true;if(restore&&panelTrigger?.isConnected)panelTrigger.focus();panelTrigger=null}
+function closePanel(restore=false){
+ el('panel').hidden=true;
+ if(restore && panelTrigger)(panelTrigger.isConnected?panelTrigger:el(panelTrigger.id))?.focus();
+ panelTrigger=null;
+}
 function openPanel(id,button){
  revealHeader();closeMenu();panelTrigger=button;
- for(const key of ['cohort','rival','pending','research-source'])el(key).hidden=key!==id;
- el('panel-title').textContent=id==='pending'?'待我处理':'引用来源';
+ for(const section of el('panel').querySelectorAll(':scope > section'))section.hidden=section.id!==id;
+ el('panel').classList.toggle('report-viewer',id==='desk-report');
+ el('panel-title').textContent=({pending:'待我处理','document-preview':'文档预览','desk-report':'研究报告'})[id]||'引用来源';
  if(id==='pending'){el('task-copy').textContent=waiting||handoff?'目前没有待处理的邀请。':data.accepted?'已接受拾页的见面邀约。':'拾页邀请你与创始人面谈，讨论亲手改写故事的家庭为什么更常回来。';el('accept').hidden=waiting||Boolean(handoff)||data.accepted;}
  el('panel').hidden=false;el('panel-title').focus();
 }
@@ -288,14 +321,29 @@ function bodyFor(message){
  body.append(node('div','author',names[message.who]+(message.time?'  '+message.time:'')));
  if(message.thoughts)body.append(message.thoughts);
  if(message.typing){row.append(face,body);return row;}
+ if(message.report){
+  body.classList.add('report-reply');
+  const report=message.report;
+  if(report.question && report.competitor?.summary){
+   body.append(node('p','report-finding',report.competitor.summary));
+  }
+  if(message.content){
+   const ending=node('p','report-ending');
+   if(report.question)ending.append(node('strong','','建议问创始人'));
+   ending.append(message.content);body.append(ending);
+  }
+  const card=deskReportCard(report,research.name,message.time,openPanel);
+  if(card){card.id='report-'+message.id;body.append(card);}
+  row.append(face,body);return row;
+ }
  const bubble=node('div','bubble');
  if(message.quote)bubble.append(node('span','quote',message.quote));
- if(message.report){
-  bubble.classList.add('research-bubble');
-  appendDeskReport(bubble,message.report,(fact,trigger)=>{
-   revealHeader();closeMenu();panelTrigger=trigger;showDeskEvidence(fact);
-  },message.content);
- }else bubble.append(message.content||document.createTextNode(message.text));
+ bubble.append(message.content||document.createTextNode(message.text));
+ if(message.documentPreview){
+  const card=el('sample-document-card').content.firstElementChild.cloneNode(true);
+  card.onclick=()=>openPanel('document-preview',card);
+  bubble.append(card);
+ }
  if(message.source){
   const ref=node('button','ref',message.source==='cohort'?'↗ 查看分组统计':'↗ 查看竞品原文');
   ref.onclick=()=>openPanel(message.source,ref);bubble.append(ref);
@@ -356,7 +404,7 @@ function draw(newMessage=null){
    const report=turn.report, ending=report.question||report.note;
    const content=ending?replyOutput.text({seq:turn.id,text:ending},turn===research.messages.at(-1)):null;
    const thoughts=report.calls?.length?thoughtLog.panel(turn.id,report.calls,false):null;
-   return [{who:'self',text:turn.text,time},{who:'investor',report,time,content,thoughts}];
+   return [{who:'self',text:turn.text,time},{who:'investor',id:turn.id,report,time,content,thoughts}];
   }):data[room];
   const lastOwn=thread.findLast(message=>message.who==='self');
   for(const msg of [...seed,...thread]){

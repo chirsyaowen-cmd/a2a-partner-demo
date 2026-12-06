@@ -23,7 +23,8 @@ def source(site, quote):
 class ResearchTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.data = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        cfg = Instance("投资人", "", "https://investor.example", "", self.data)
+        cfg = Instance("投资人", "", "https://investor.example", "", self.data,
+                       investor_endpoints={"demo-lin-yue": "https://lin.example"})
         app = workspace(cfg, 8765)
         await self.enterAsyncContext(app.router.lifespan_context(app))
         self.client = await self.enterAsyncContext(httpx.AsyncClient(
@@ -43,6 +44,15 @@ class ResearchTest(unittest.IsolatedAsyncioTestCase):
         response = await self.client.get("/workbench", params={"research": research.DEMO_CONTEXT})
         self.assertEqual(response.headers["location"], "/assets/venue/chat.html?desk=3&mode=research#private")
         self.assertEqual((await self.client.get(response.headers["location"])).status_code, 200)
+
+    async def test_third_desk_opens_in_investor_workspace(self):
+        path = "/assets/venue/chat.html?desk=3&mode=research#private"
+        response = await self.client.get("/venue/desk-3")
+        self.assertEqual(response.headers.get("location"), path)
+
+        await self.post("role", participant_role="founder")
+        response = await self.client.get("/venue/desk-3")
+        self.assertEqual(response.headers.get("location"), "https://lin.example" + path)
 
     async def test_private_report_uses_current_card_and_returns_grounded_question_once(self):
         with discovery_store.database(self.data) as db:

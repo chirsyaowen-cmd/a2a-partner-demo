@@ -2,6 +2,7 @@
 class DeskResearch {
   constructor() {
     this.project = "demo/mech-mind";
+    this.name = "";
     this.messages = [];
     this.state = "idle";
     this.error = "";
@@ -37,6 +38,7 @@ class DeskResearch {
     try {
       if (switchRole) await this.request("role", {participant_role:"investor"});
       const room = await this.request("research-open", {context:this.project});
+      this.name = room.name;
       this.messages = room.messages;
       this.state = "ready";
     } catch (error) {
@@ -70,52 +72,54 @@ class DeskResearch {
   }
 }
 
-function showDeskEvidence(fact) {
-  const panel = document.getElementById("research-source");
-  for (const section of panel.parentElement.querySelectorAll("section")) section.hidden = section !== panel;
-  panel.replaceChildren();
-  const heading = document.createElement("h3");
-  heading.textContent = fact.title;
-  const status = document.createElement("p");
-  status.className = "meta";
-  status.textContent = fact.verified ? "已核对原页" : "搜索摘录";
-  const excerpt = document.createElement("blockquote");
-  excerpt.textContent = fact.quote;
-  const link = document.createElement("a");
-  link.href = fact.url;
-  link.target = "_blank";
-  link.rel = "noopener noreferrer";
-  link.textContent = (fact.site_name || "来源网站") + " · 查看原页";
-  panel.append(heading, status, excerpt, link);
-  document.getElementById("panel-title").textContent = "引用来源";
-  document.getElementById("panel").hidden = false;
-  document.getElementById("panel-title").focus();
-}
+function deskReportCard(report, projectName, time, openPanel) {
+  const sources = [
+    ["项目公开资料", report.project],
+    ["同场景竞品", report.competitor]
+  ].filter(([, fact]) => fact);
+  if (!sources.length) return null;
 
-function appendDeskReport(bubble, report, openSource, ending) {
-  for (const [label, fact] of [["项目公开资料", report.project], ["同场景竞品", report.competitor]]) {
-    if (!fact) continue;
-    const heading = document.createElement("strong");
-    heading.textContent = fact.name ? label + " · " + fact.name : label;
-    const summary = document.createElement("p");
-    summary.textContent = fact.summary || fact.quote;
-    const source = document.createElement("button");
-    source.type = "button";
-    source.className = "ref";
-    source.textContent = "↗ " + (fact.verified ? "已核对原页" : "搜索摘录");
-    source.onclick = () => openSource(fact, source);
-    bubble.append(heading, summary, source);
-  }
-  if (report.question) {
-    const heading = document.createElement("strong");
-    heading.textContent = "建议问创始人";
-    const question = document.createElement("p");
-    question.append(ending || report.question);
-    bubble.append(heading, question);
-  }
-  if (report.note) {
-    const note = document.createElement("p");
-    note.append((!report.question && ending) || report.note);
-    bubble.append(note);
-  }
+  const title = projectName ? projectName + "研究报告" : "项目研究报告";
+  const card = document.createElement("button");
+  card.type = "button";
+  card.className = "report-card";
+  card.setAttribute("aria-controls", "panel");
+  const icon = node("span", "document-icon");
+  icon.setAttribute("aria-hidden", "true");
+  const info = node("span", "report-file");
+  info.append(node("strong", "", title), node("small", "", sources.length + " 条公开来源"));
+  card.append(icon, info, node("span", "report-open", "打开"));
+  card.onclick = () => {
+    const paper = node("article", "report-paper");
+    paper.append(node("h3", "", title), node("p", "report-date", time));
+    for (const [label, fact] of sources) {
+      const group = node("section", "report-section");
+      const heading = fact.name ? label + " · " + fact.name : label;
+      group.append(node("h4", "", heading), node("p", "", fact.summary || fact.quote));
+      const source = node("details", "report-evidence");
+      source.append(node("summary", "", fact.verified ? "已核对原页" : "搜索摘录"));
+      source.append(node("blockquote", "", fact.quote));
+      if (/^https?:\/\//i.test(fact.url)) {
+        const link = node("a", "", fact.title || fact.site_name || "查看原页");
+        link.href = fact.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        source.append(link);
+      }
+      group.append(source);
+      paper.append(group);
+    }
+    if (report.question) {
+      const question = node("section", "report-section");
+      question.append(node("h4", "", "建议问创始人"), node("p", "", report.question));
+      paper.append(question);
+    }
+    if (report.note) paper.append(node("p", "report-note", report.note));
+    const reader = document.getElementById("desk-report");
+    reader.replaceChildren(paper);
+    openPanel("desk-report", card);
+    document.getElementById("panel-title").textContent = title;
+    reader.scrollTop = 0;
+  };
+  return card;
 }
