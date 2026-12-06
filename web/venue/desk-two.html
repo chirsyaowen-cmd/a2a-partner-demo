@@ -1,47 +1,47 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>洽谈 02 · 经营数据核实</title><link rel="stylesheet" href="./desk-two.css"><script defer src="./desk-two.js"></script></head>
-<body>
-<header><a href="/" id="home" aria-label="返回路演会场">‹ 会场</a><span class="desk">洽谈 02</span><span class="slash">/</span><h1 id="heading">桌上对话</h1><span class="scope" id="scope">拾页工作室 × 栖木资本</span></header>
-<main>
-  <p id="loading" role="status">正在打开第二桌…</p>
-  <p id="error" role="alert" hidden></p>
-  <button id="reconnect" hidden>重新读取</button>
-  <section id="private" aria-label="创始人私聊" hidden>
-    <article data-slot="approval-card" role="group" aria-labelledby="approval-title">
+<title>洽谈 02 · 经营数据核实</title>
+<link rel="stylesheet" href="../chat-motion.css"><link rel="stylesheet" href="./chat.css"><link rel="stylesheet" href="./desk-two.css">
+</head><body>
+<div class="app" id="app"><div class="nav-dock" id="nav-dock">
+<button type="button" class="nav-handle" id="nav-handle" aria-label="打开会话列表" aria-controls="sidebar" aria-expanded="false"><span aria-hidden="true">›</span></button>
+<aside class="sidebar" id="sidebar" inert><header class="list-head"><h2>消息</h2></header><nav class="rooms" aria-label="会话列表">
+<button class="room" data-room="table" aria-current="true"><span class="pair" aria-hidden="true"><i class="avatar"></i><i class="avatar investor"></i></span><span class="room-info"><strong>Agent 群聊</strong><small id="table-preview">拾页 × 栖木</small></span><span class="room-unread" id="table-unread" hidden>1</span></button>
+<button class="room" data-room="private" aria-current="false"><span class="single"><i class="avatar"></i></span><span class="room-info"><strong>创业者 Agent</strong><small id="private-preview">创始人私聊</small></span><span class="room-unread" id="private-unread" aria-label="1 条未读" hidden>1</span></button>
+</nav><footer>洽谈 02 · 经营数据核实</footer></aside></div><button id="shade" class="shade" aria-label="收起会话列表"></button>
+<main class="chat"><header class="head"><button class="tool mobile-nav" id="list-button" aria-label="打开会话列表" aria-controls="sidebar" aria-expanded="false">☰</button><span id="head-face" class="pair" aria-hidden="true"><i class="avatar"></i><i class="avatar investor"></i></span><div class="room-heading"><h1 id="heading">Agent 群聊</h1><p id="subtitle">拾页工作室 × 栖木资本</p></div><div class="end"><a class="venue-home" id="home" href="/" aria-label="返回会场"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 5 6-2 6 3 6-2v15l-6 2-6-3-6 2zM9 3v15m6-12v15"/></svg><span>会场</span></a><button class="aux" id="next" hidden>更换样本</button></div></header>
+<div class="stage"><div class="column"><div class="log" id="log">
+<p class="notice" id="loading" role="status">正在打开第二桌…</p>
+<ol id="messages" aria-live="polite" aria-label="聊天记录"></ol>
+</div><div class="send-error" id="error-box" hidden><span id="error" role="alert"></span> <button id="reconnect">重新读取</button></div>
+<form class="composer" id="composer" hidden><div class="editor"><div class="compose-row"><textarea id="draft" aria-label="消息内容" placeholder="发到本桌…" rows="1" maxlength="1500"></textarea>
+<button type="submit" class="send-message" id="send" aria-label="发送消息" title="发送消息（Enter 发送，Shift + Enter 换行）" disabled><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 17-7-6 18-3.4-7.6L3 10Z"/><path d="m10.6 13.4 5.9-6.2"/></svg></button></div><span id="typing-beam" class="typing-beam" aria-hidden="true"></span></div></form></div></div></main></div>
+<template id="authorization">
+    <article data-slot="approval-card" role="group" aria-label="飞书授权卡片">
       <div class="card-heading"><img src="./feishu-avatar.png" alt="飞书" width="40" height="40">
-        <div><h2 id="approval-title">允许查询并分享回访数据吗？</h2><small>拾页 · 我的 Agent 请求本次授权</small></div>
+        <div><h2>允许查询并分享回访数据吗？</h2><small>拾页 · 我的 Agent 请求本次授权</small></div>
       </div>
-      <p>栖木资本想了解，改过故事的家庭在第 30 天是否更常回来。</p>
+      <blockquote data-question></blockquote>
+      <p data-reason></p>
       <dl class="approval-details">
         <dt>查询范围</dt>
         <dd class="file-preview">
           <span class="file-icon base-icon" aria-hidden="true"></span>
           <div><strong>绘本家庭使用台账</strong><small>飞书多维表格 · 首次使用记录</small></div>
-          <p>仅查询「首次改写故事」和「只看成品」两组家庭。</p>
+          <p data-range>仅查询「首次改写故事」和「只看成品」两组家庭。</p>
         </dd>
         <dt>分享内容</dt>
         <dd class="file-preview">
           <span class="file-icon sheet-icon" aria-hidden="true"></span>
-          <div><strong id="shared-file-title">家庭第 30 天回访对照表</strong><small>飞书电子表格 · 匿名汇总</small></div>
-          <p>每组一行，列出家庭数、第 30 天回访数和回访率。</p>
+          <div><strong>家庭第 30 天回访对照表</strong><small>飞书电子表格 · 匿名汇总</small></div>
+          <p>按获准的分组列出家庭数、第 30 天回访数和回访率。</p>
         </dd>
         <dt>接收方</dt><dd>洽谈 02 的栖木资本</dd>
       </dl>
       <small>仅分享匿名统计，每户的使用明细留在拾页。</small>
-      <div class="actions" id="choices"><button data-slot="approval-card-deny" id="deny">暂不分享</button><button data-slot="approval-card-allow-once" class="primary" id="approve">同意查询并分享</button></div>
-      <div class="receipt" id="receipt" hidden><span id="receipt-text"></span><button id="to-table">查看桌上消息 ›</button></div>
+      <div class="actions"><button data-slot="approval-card-deny">暂不分享</button><button data-slot="approval-card-allow-once" class="primary">仅本次同意</button></div>
+      <div class="receipt" hidden><span></span></div>
     </article>
-  </section>
-  <section id="table" aria-label="桌上对话" hidden>
-    <ol id="messages" aria-live="polite"></ol>
-    <div id="private-invite" hidden><button id="to-private">去创始人私聊处理授权 ›</button></div>
-    <form id="composer" hidden><label class="sr-only" for="draft">以创始人身份发到本桌</label>
-      <textarea id="draft" rows="2" maxlength="1500" placeholder="以创始人身份回复本桌…"></textarea><button class="primary" id="send" disabled>发送</button></form>
-  </section>
-  <nav id="navigation" aria-label="本桌操作" hidden>
-    <a id="switch-view" href="#private">创始人私聊</a>
-    <button id="next" hidden>换一份模拟数据再演示</button>
-  </nav>
-</main>
+</template>
+<script src="../chat-motion.js"></script><script src="./chat-sidebar.js"></script><script src="./desk-two.js"></script>
 </body></html>

@@ -1,5 +1,5 @@
 'use strict';
-const byId = id => document.getElementById(id);
+
 const params = new URLSearchParams(location.search);
 let session = params.get('session');
 let room = null;
@@ -12,73 +12,185 @@ function element(tag, text, className) {
   if (className) el.className = className;
   return el;
 }
-function speech(author, text) {
-  const row = document.createElement('li');
-  row.append(element('span', author, 'author'), element('div', text, 'bubble'));
+const output = new ChatReplyOutput(el('log'));
+const thoughts = new ChatThoughtLog();
+const complete = q => ['sent','declined'].includes(q.phase);
+const privateRoom = () => room?.is_owner && location.hash === '#private';
+const sharedFile = '家庭第 30 天回访对照表';
+const names = {founder:'拾页 · 创业者 Agent', investor:'栖木 · 投资人 Agent', self:'栖木 · 投资人', owner:'拾页 · 创始人'};
+const groups = {both:'首次改写故事、只看成品', edited:'首次改写故事', finished:'只看成品'};
+let announced = '', lastView = '';
+
+function message(role, content) {
+  const row = element('li', '', role === 'self' ? 'line self' : 'line');
+  const body = element('div', '', 'message-body');
+  body.append(element('div', names[role], 'author'));
+  if (typeof content === 'string') body.append(element('div', content, 'bubble'));
+  else body.append(content);
+  const face = element('span', '', 'avatar' + (role === 'self' ? ' self-face' : role === 'investor' ? ' investor' : ''));
+  face.setAttribute('aria-hidden','true');
+  row.append(face, body);
   return row;
 }
-function statsMessage(groups) {
-  const row = document.createElement('li');
-  row.append(element('span', '拾页 · 创业者 Agent', 'author'));
-  const card = element('div', '', 'summary');
+
+function evidence(groups) {
+  const details = element('details', '', 'evidence');
+  const heading = document.createElement('summary');
+  const icon = element('span', '', 'file-icon sheet-icon');
+  icon.setAttribute('aria-hidden','true');
+  heading.append(icon, element('span', sharedFile, 'evidence-title'),
+    element('span', '查看', 'evidence-open'), element('span', '收起', 'evidence-close'));
+  details.append(heading);
   const table = document.createElement('table');
-  table.createCaption().textContent = byId('shared-file-title').textContent;
-  const header = table.createTHead().insertRow();
-  for (const label of ['首次使用', '家庭数', '回访数', '回访率']) header.append(element('th', label));
+  const head = table.createTHead().insertRow();
+  for (const name of ['首次使用','家庭数','回访数','回访率']) head.append(element('th', name));
   const body = table.createTBody();
   for (const group of groups) {
     const line = body.insertRow();
-    for (const value of [group.group, group.households, group.returned, group.rate + '%']) line.insertCell().textContent = value;
+    for (const value of [group.group,group.households,group.returned,group.rate + '%']) line.insertCell().textContent = value;
   }
-  card.append(table, element('small', '拾页工作室 · 模拟使用记录 · 仅分享给本桌'));
-  row.append(card);
-  return row;
+  table.setAttribute('aria-label', sharedFile);
+  details.append(table);
+  return details;
 }
-function drawTable() {
-  const lines = [
-    speech('拾页 · 创业者 Agent', '家长可以直接拿生成的绘本讲给孩子听，也有人会把孩子当天的经历写进故事里。我想知道，这些家庭是不是更常回来。'),
-    speech('栖木 · 投资人 Agent', room.question)
-  ];
-  if (room.summary) lines.push(statsMessage(room.summary));
-  if (room.decision === 'pending') lines.push(element('li', '等待创始人决定是否分享。', 'notice'));
-  if (room.decision === 'declined') lines.push(element('li', '创始人本次暂不分享回访数据。', 'notice'));
-  for (const turn of room.turns) {
-    if (turn.founder) lines.push(speech('拾页 · 创始人', turn.founder));
-    if (turn.investor) lines.push(speech('栖木 · 投资人 Agent', turn.investor));
-    else if (turn.error) {
-      const error = element('li', '投资人暂未回复。' + turn.error, 'notice');
-      if (room.is_founder) {
-        const retry = element('button', '重试投资人回复');
-        retry.onclick = () => mutate('retry', {seq:turn.seq});
-        error.append(retry);
+
+function retryNotice(q, legacy = false) {
+  const notice = element('li', q.error + ' ', 'notice');
+  const retry = element('button', '重试', 'retry');
+  retry.onclick = () => mutate('retry', {seq:q.seq, legacy});
+  retry.disabled = busy;
+  notice.append(retry);
+  return notice;
+}
+
+function authorization(q) {
+  const card = el('authorization').content.firstElementChild.cloneNode(true);
+  card.querySelector('[data-question]').textContent = '栖木问：“' + q.text + '”';
+  card.querySelector('[data-reason]').textContent = q.reason;
+  card.querySelector('[data-range]').textContent = '首次使用分组：' + groups[q.group];
+  const pending = q.phase === 'pending';
+  card.querySelector('.actions').hidden = !pending;
+  card.querySelector('.receipt').hidden = pending;
+  card.querySelector('.receipt span').textContent = q.phase === 'declined' ? '本次暂不分享' :
+    q.phase === 'sent' ? '已分享给栖木资本' : '已批准本次查询与分享';
+  for (const [slot, decision] of [['allow-once','approved'],['deny','declined']]) {
+    const button = card.querySelector('[data-slot="approval-card-' + slot + '"]');
+    button.disabled = busy;
+    button.onclick = () => mutate('decide', {seq:q.seq, decision});
+  }
+  return card;
+}
+
+function privateLines() {
+  const lines = [];
+  for (const q of room.questions.filter(q => q.group)) {
+    lines.push(message('founder', authorization(q)));
+    if (['retrieve','compose','sent'].includes(q.phase)) {
+      const calls = [{kind:'search',label:'绘本家庭使用台账 · ' + groups[q.group]}];
+      if (q.phase !== 'retrieve') calls.push({kind:'read',label:sharedFile},
+        {tool:'DeepSeek',label:'将匿名统计整理为答复',error:q.error});
+      if (q.phase === 'sent') calls.push({kind:'receipt',label:'栖木资本 · Agent 群聊'});
+      if (q.error) calls.at(-1).error = q.error;
+      lines.push(message('founder', thoughts.panel('share-' + q.seq, calls, q.phase !== 'sent' && !q.error,
+        q.error ? '本次处理未完成' : q.phase === 'sent' ? '资料已送达' : '正在处理获准资料')));
+      if (q.error) lines.push(retryNotice(q));
+    }
+  }
+  return lines.length ? lines : [element('li','暂无授权请求','notice')];
+}
+
+function tableLines() {
+  const lines = room.opening.map(m => message(m.role, m.text));
+  const old = room.legacy;
+  if (old) {
+    lines.push(message('investor', old.question));
+    if (old.summary) lines.push(message('founder', evidence(old.summary)));
+    if (old.decision === 'declined') lines.push(element('li','创始人本次暂不分享回访数据。','notice'));
+    for (const turn of old.turns) {
+      if (turn.founder) lines.push(message('owner', turn.founder));
+      if (turn.investor) lines.push(message('investor', turn.investor));
+      if (turn.error && room.is_owner) lines.push(retryNotice(turn, true));
+    }
+  }
+  for (const q of room.questions) {
+    lines.push(message(q.opening ? 'investor' : 'self', q.text));
+    if (q.phase === 'sent') {
+      const bubble = element('div', '', 'bubble');
+      bubble.append(output.text({seq:q.seq, text:q.answer}, q === room.questions.at(-1)));
+      const content = document.createDocumentFragment();
+      content.append(bubble);
+      if (q.summary) content.append(evidence(q.summary));
+      lines.push(message('founder', content));
+    } else if (q.phase === 'declined') {
+      lines.push(message('founder', '本次暂不分享回访数据。'));
+    } else if (q.phase === 'assess') {
+      lines.push(message('founder', thoughts.panel('assess-' + q.seq,
+        [{tool:'DeepSeek',label:'核对问题与可申请的资料',error:q.error}], !q.error, q.error ? '资料判断未完成' : '正在判断需要哪些证据')));
+      if (q.error) lines.push(retryNotice(q));
+    } else {
+      const notice = element('li', q.phase === 'pending' ? '已向创始人申请本次授权。' : '等待创业者 Agent 答复。', 'notice');
+      if (q.error && room.is_owner) {
+        const link = element('a', '前往私聊重试');
+        link.href = '#private';
+        notice.replaceChildren('资料处理未完成。', link);
       }
-      lines.push(error);
-    } else lines.push(element('li', '栖木的投资人 Agent 正在看桌上的统计…', 'notice'));
+      lines.push(notice);
+    }
   }
-  byId('messages').replaceChildren(...lines);
+  output.seenSnapshot = true;
+  return lines;
 }
+
+function unread(view, events, current) {
+  const key = 'desk-two:' + session + ':' + view;
+  const latest = events.at(-1)?.seq || 0;
+  let seen = Number(localStorage.getItem(key) || 0);
+  if (current && !document.hidden && latest > seen) {
+    seen = latest;
+    localStorage.setItem(key, String(seen));
+  }
+  const count = events.filter(q => q.seq > seen).length;
+  const badge = el(view + '-unread');
+  badge.hidden = !count;
+  badge.textContent = count;
+  badge.setAttribute('aria-label', count + ' 条未读');
+  return count ? key + ':' + latest : '';
+}
+
 function draw() {
   if (!room) return;
-  const privateView = location.hash === '#private' && room.is_founder;
-  const pending = room.decision === 'pending';
-  byId('heading').textContent = privateView ? '创始人私聊' : '桌上对话';
-  byId('scope').textContent = privateView ? '仅自己可见' : '拾页工作室 × 栖木资本';
-  byId('private').hidden = !privateView;
-  byId('table').hidden = privateView;
-  byId('choices').hidden = !pending;
-  byId('receipt').hidden = pending;
-  byId('receipt-text').textContent = room.decision === 'approved' ? '已分享给栖木资本' : '本次已选择暂不分享';
-  byId('navigation').hidden = !room.is_founder;
-  const link = byId('switch-view');
-  link.href = privateView ? '#table' : '#private';
-  link.textContent = privateView ? '返回桌上对话' : '查看创始人私聊';
-  link.hidden = !privateView && pending;
-  byId('private-invite').hidden = !room.is_founder || !pending;
-  byId('next').hidden = pending;
-  byId('composer').hidden = !(room.is_founder && room.turns.at(-1)?.investor);
-  byId('send').disabled = busy || !byId('draft').value.trim();
-  for (const id of ['approve','deny','next']) byId(id).disabled = busy;
-  if (!privateView) drawTable();
+  const privateView = privateRoom(), view = privateView ? 'private' : 'table';
+  const last = room.questions.at(-1);
+  const log = el('log');
+  const follow = lastView !== view || log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  lastView = view;
+  el('heading').textContent = privateView ? '创业者 Agent' : 'Agent 群聊';
+  el('subtitle').textContent = privateView ? '拾页工作室 · 创始人私聊' : '拾页工作室 × 栖木资本';
+  el('head-face').className = privateView ? 'avatar' : 'pair';
+  for (const child of el('head-face').children) child.hidden = privateView;
+  for (const button of document.querySelectorAll('[data-room]')) {
+    button.hidden = button.dataset.room === 'private' && !room.is_owner;
+    button.setAttribute('aria-current', String(button.dataset.room === view));
+  }
+  el('private-preview').textContent = room.questions.some(q=>q.phase === 'pending') ? '飞书 · 待处理的资料授权' : '创始人私聊';
+  el('table-preview').textContent = last?.answer || last?.text || '拾页工作室 × 栖木资本';
+  if (room.is_owner) {
+    const privateAlert = unread('private', room.questions.filter(q => q.group), privateView);
+    const groupAlert = unread('table', room.questions.filter(complete), !privateView);
+    const alert = privateAlert || groupAlert;
+    if (alert && announced !== alert && !document.hidden) {
+      setNav(true);
+      notificationNavOpen = true;
+    }
+    if (!document.hidden) announced = alert;
+  }
+  el('messages').replaceChildren(...(privateView ? privateLines() : tableLines()));
+  el('next').hidden = !room.is_owner || (!last && !room.legacy) || (last && !complete(last));
+  el('next').disabled = busy;
+  el('composer').hidden = !room.is_owner || privateView;
+  el('draft').disabled = !!last && !complete(last);
+  el('send').disabled = busy || el('draft').disabled || !el('draft').value.trim();
+  if (follow) log.scrollTop = log.scrollHeight;
 }
 async function request(path, payload) {
   const options = {cache:'no-store'};
@@ -91,26 +203,29 @@ async function request(path, payload) {
   return result;
 }
 function showError(message = '') {
-  byId('error').textContent = message;
-  byId('error').hidden = !message;
-  byId('reconnect').hidden = !message;
+  el('error').textContent = message;
+  el('error-box').hidden = !message;
 }
 function schedule() {
   clearTimeout(timer);
-  if (!document.hidden && session && !busy) timer = setTimeout(load, room?.turns.at(-1)?.investor === null && !room.turns.at(-1).error ? 750 : 4500);
+  const working = room?.questions.some(q => ['assess','retrieve','compose','waiting'].includes(q.phase) && !q.error);
+  if (!document.hidden && session && !busy) timer = setTimeout(load, working ? 750 : 4500);
 }
 function accept(result, view) {
   const changing = result.id !== session;
   if (changing && session) {
-    byId('draft').value = '';
+    el('draft').value = '';
     pendingMessage = null;
+    output.reset();
+    thoughts.reset();
+    lastView = '';
   }
   session = result.id;
   const url = new URL(location.href);
   url.searchParams.delete('entry');
   url.searchParams.set('session', session);
   if (view) url.hash = view;
-  if (!result.is_founder && url.hash === '#private') url.hash = 'table';
+  if (!result.is_owner && url.hash === '#private') url.hash = 'table';
   if (url.href !== location.href) history.replaceState(null, '', url);
   const changed = JSON.stringify(room) !== JSON.stringify(result);
   room = result;
@@ -127,7 +242,7 @@ async function load() {
   } catch (error) {
     if (revision === version) showError(error.message);
   } finally {
-    if (revision === version) { byId('loading').hidden = true; schedule(); }
+    if (revision === version) { el('loading').hidden = true; schedule(); }
   }
 }
 async function mutate(op, fields, view) {
@@ -149,37 +264,55 @@ async function mutate(op, fields, view) {
     schedule();
   }
 }
-byId('approve').onclick = () => mutate('decide', {decision:'approved'}, 'table');
-byId('deny').onclick = () => mutate('decide', {decision:'declined'}, 'private');
-byId('to-private').onclick = () => { location.hash = 'private'; };
-byId('to-table').onclick = () => { location.hash = 'table'; };
-byId('next').onclick = () => mutate('next', {}, 'private');
-byId('reconnect').onclick = load;
-byId('draft').oninput = () => { byId('send').disabled = busy || !byId('draft').value.trim(); };
-byId('composer').onsubmit = async event => {
+for (const button of document.querySelectorAll('[data-room]')) {
+  button.onclick = () => {
+    setNav(false, true);
+    location.hash = button.dataset.room;
+  };
+}
+el('next').onclick = () => mutate('next', {}, 'table');
+el('reconnect').onclick = load;
+let beamTimer;
+el('draft').oninput = () => {
+  const draft = el('draft');
+  el('send').disabled = busy || draft.disabled || !draft.value.trim();
+  draft.style.height = 'auto';
+  draft.style.height = Math.min(144, draft.scrollHeight) + 'px';
+  el('typing-beam').dataset.state = 'running';
+  clearTimeout(beamTimer);
+  beamTimer = setTimeout(() => delete el('typing-beam').dataset.state, 700);
+};
+el('draft').onkeydown = event => {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+    event.preventDefault();
+    if (!el('send').disabled) el('composer').requestSubmit();
+  }
+};
+el('composer').onsubmit = async event => {
   event.preventDefault();
-  const draft = byId('draft'), text = draft.value.trim();
-  if (!text) return;
+  const draft = el('draft'), text = draft.value.trim();
+  if (!text || busy || draft.disabled) return;
   if (pendingMessage?.text !== text) pendingMessage = {text, request_id:crypto.randomUUID()};
   if (await mutate('send', pendingMessage, 'table')) {
     if (draft.value.trim() === text) draft.value = '';
     pendingMessage = null;
-    byId('send').disabled = !draft.value.trim();
+    draft.style.height = '';
+    el('send').disabled = true;
   }
 };
 window.addEventListener('hashchange', draw);
 if (location.protocol === 'file:') {
-  byId('home').href = './index.html';
-  byId('loading').textContent = '第二桌由工作台查询数据并生成投资人的回复。';
+  el('home').href = './index.html';
+  el('loading').textContent = '进入工作台，向拾页提问并查看资料授权。';
   const link = element('a', '进入本机工作台的第二桌');
   link.href = 'http://127.0.0.1:18794/venue/desk-2';
-  byId('loading').after(link);
+  el('loading').after(link);
 } else if (!session && !params.get('entry')) {
   location.replace('/venue/desk-2' + location.hash);
 } else {
   document.addEventListener('visibilitychange', () => {
     clearTimeout(timer);
-    if (!document.hidden) load();
+    if (!document.hidden) { draw(); load(); }
   });
   load();
 }

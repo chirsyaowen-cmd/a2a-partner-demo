@@ -9,6 +9,7 @@ import httpx
 
 import clarifications
 import desk_cohort
+from discovery_store import database
 from partner_web import Instance, workspace
 
 
@@ -31,6 +32,18 @@ class SecondDeskTest(unittest.IsolatedAsyncioTestCase):
     async def table(self, key):
         return (await self.guest.get("/workspace/cohort-session", params={"id":key})).json()
 
+    async def ask(self, text="改写组和只看成品组，第30天回访差多少？", group="both", key=None):
+        key = key or self.key
+        fields = dict(id=key, request_id=str(uuid4()), text=text)
+        sent = await self.post("send", **fields)
+        self.assertEqual(sent, await self.post("send", **fields))
+        with patch("clarifications.model_json", return_value={"group": group, "reason": "核对回访记录。"}) as assess:
+            self.assertTrue(desk_cohort.respond(self.data))
+        model_input = assess.call_args.args[1]
+        self.assertEqual(model_input["当前问题"], text)
+        self.assertNotIn("returned_day_30", str(model_input))
+        return sent["questions"][-1]["seq"]
+
     async def test_each_venue_entry_starts_fresh_and_old_link_keeps_the_chat(self):
         async def enter():
             response = await self.founder.get("/venue/desk-2")
@@ -38,90 +51,115 @@ class SecondDeskTest(unittest.IsolatedAsyncioTestCase):
             entry = httpx.URL(response.headers["location"]).params["entry"]
             return entry, await self.post("open", entry=entry)
 
-        entry, first = await enter()
-        old = await self.post("decide", id=first["id"], decision="approved")
-        with patch("clarifications.model_json", return_value={"message": "两组原来的使用习惯是否相似？"}):
-            self.assertTrue(desk_cohort.respond(self.data))
+        first_entry, first = await enter()
+        seq = await self.ask(key=first["id"])
+        await self.post("decide", id=first["id"], seq=seq, decision="declined")
         second_entry, new = await enter()
-        self.assertNotEqual(entry, second_entry)
-        self.assertNotEqual(old["id"], new["id"])
-        self.assertEqual((new["decision"], new["summary"], new["turns"]), ("pending", None, []))
+        self.assertNotEqual(first_entry, second_entry)
+        self.assertNotEqual(first["id"], new["id"])
+        self.assertEqual(new["questions"], [])
         self.assertEqual(new, await self.post("open", entry=second_entry))
-        replay = await self.founder.get("/venue/desk-2", params={"session": old["id"]})
-        self.assertEqual(httpx.URL(replay.headers["location"]).params["session"], old["id"])
-        history = await self.table(old["id"])
-        self.assertEqual(history["summary"], old["summary"])
-        self.assertEqual(history["turns"][0]["investor"], "两组原来的使用习惯是否相似？")
+        saved = await self.post("open", entry=first_entry)
+        self.assertEqual(saved["questions"][-1]["phase"], "declined")
+        self.assertEqual(len(saved["opening"]), 2)
 
-    async def test_refusal_private_access_and_rounds(self):
-        self.assertTrue((await self.founder.get("/venue/desk-2")).is_redirect)
-        with patch("desk_cohort.aggregate") as read, patch("clarifications.model_json") as model:
-            state = await self.table(self.key)
-            self.assertIsNone(state["summary"])
-            self.assertFalse(state["is_founder"])
+    async def test_refusal_private_access_and_stale_approval(self):
+        with patch("desk_cohort.aggregate") as read:
+            seq = await self.ask()
+            public = await self.table(self.key)
+            self.assertFalse(public["is_owner"])
+            q = public["questions"][0]
+            self.assertEqual(q["phase"], "waiting")
+            self.assertFalse({"group","reason","summary","error"} & q.keys())
             await self.guest.post("/workspace/cohort-open", json={})
             for op in ("decide", "next", "send", "retry"):
-                attempt = await self.guest.post("/workspace/cohort-"+op, json={"id":self.key,"decision":"approved"})
+                attempt = await self.guest.post("/workspace/cohort-"+op, json={"id":self.key, "seq":seq, "decision":"approved"})
                 self.assertEqual(attempt.status_code, 403)
-            await self.post("decide", id=self.key, decision="declined")
-            self.assertEqual((await self.table(self.key))["decision"], "declined")
+            with patch("clarifications.model_json") as model:
+                await self.post("decide", id=self.key, seq=seq, decision="declined")
+                self.assertFalse(desk_cohort.respond(self.data))
+                model.assert_not_called()
+            other = await self.ask("只看首次改写的家庭呢？", "edited")
+            attempt = await self.founder.post("/workspace/cohort-decide", json={"id":self.key, "seq":seq, "decision":"approved"})
+            self.assertEqual(attempt.status_code, 400)
             self.assertFalse(desk_cohort.respond(self.data))
             read.assert_not_called()
-            model.assert_not_called()
-        conflict = await self.founder.post("/workspace/cohort-decide", json={"id":self.key,"decision":"approved"})
-        self.assertEqual(conflict.status_code, 400)
+            await self.post("decide", id=self.key, seq=other, decision="declined")
         new = await self.post("next", id=self.key)
         self.assertEqual(new, await self.post("next", id=self.key))
-        self.assertEqual(new, await self.post("open"))
-        self.assertIsNone(new["summary"])
-        self.assertEqual(new["turns"], [])
+        self.assertEqual(new["questions"], [])
 
-    async def test_approval_queries_once_and_model_reads_shared_results(self):
-        first, second = "改写组回访更多，哪些家庭一开始就更愿意改写？", "两组接近，还观察到什么区别？"
-        replies = [{"message":first},{"message":"你说有访谈，愿意谈谈观察到的原因吗？"},{"message":second}]
-        with patch("desk_cohort.aggregate", wraps=desk_cohort.aggregate) as query, patch("clarifications.model_json", side_effect=replies) as model:
-            a, b = await asyncio.gather(*(self.post("decide", id=self.key, decision="approved") for _ in range(2)))
-            self.assertEqual(a, b)
-            self.assertEqual(query.call_count, 1)
-            self.assertEqual(a["summary"], [dict(group="首次改写故事", households=100, returned=40, rate=40),
-                                           dict(group="只看成品", households=100, returned=12, rate=12)])
-            self.assertTrue(desk_cohort.respond(self.data))
-            self.assertEqual((await self.table(self.key))["turns"][0]["investor"], first)
-            req = dict(id=self.key, request_id=str(uuid4()), text="我们访谈过家长。")
-            sent = await self.post("send", **req)
-            self.assertEqual(await self.post("send", **req), sent)
-            self.assertTrue(desk_cohort.respond(self.data))
-            other = (await self.post("next", id=self.key))["id"]
-            await self.post("decide", id=other, decision="approved")
-            self.assertTrue(desk_cohort.respond(self.data))
-            self.assertFalse(desk_cohort.respond(self.data))
-            for key, count, expected, args in [(self.key,40,first,0), (other,13,second,2)]:
-                public = await self.table(key)
-                self.assertEqual(public["summary"][0]["returned"], count)
-                self.assertEqual(public["turns"][0]["investor"], expected)
-                actual = model.call_args_list[args].args[1]
-                self.assertEqual(actual["本桌收到的匿名统计"], public["summary"])
-                self.assertEqual(actual["后续桌上发言"], [])
-                self.assertNotIn("returned_day_30", str(actual))
-                self.assertNotIn("sample", public)
-            self.assertEqual(model.call_args_list[1].args[1]["后续桌上发言"][-1]["创始人"], req["text"])
+    async def test_source_scope_two_samples_and_single_delivery(self):
+        key = self.key
+        for group, expected in [("both", [40, 12]), ("edited", [13])]:
+            with patch("desk_cohort.aggregate", wraps=desk_cohort.aggregate) as read:
+                seq = await self.ask(group=group, key=key)
+                decision = dict(id=key, seq=seq, decision="approved")
+                a, b = await asyncio.gather(self.post("decide", **decision), self.post("decide", **decision))
+                self.assertEqual(a, b)
+                q = a["questions"][-1]
+                self.assertEqual((q["phase"], q["group"]), ("retrieve", group))
+                read.assert_not_called()
+                self.assertTrue(desk_cohort.respond(self.data))
+                self.assertNotIn("summary", (await self.table(key))["questions"][-1])
+                with patch("clarifications.model_json", return_value={"message":"这是本次匿名统计。"}) as model:
+                    self.assertTrue(desk_cohort.respond(self.data))
+                    self.assertFalse(desk_cohort.respond(self.data))
+                public = (await self.table(key))["questions"][-1]
+                self.assertEqual(public["answer"], "这是本次匿名统计。")
+                self.assertEqual([row["returned"] for row in public["summary"]], expected)
+                self.assertEqual(public["summary"], model.call_args.args[1]["批准的统计"])
+                self.assertEqual(model.call_args.args[1]["问题"], public["text"])
+                await self.post("decide", **decision)
+                self.assertFalse(desk_cohort.respond(self.data))
+                read.assert_called_once()
+            key = (await self.post("next", id=key))["id"]
 
-    async def test_saved_summary_survives_failed_model_and_retries(self):
-        before = await self.post("decide", id=self.key, decision="approved")
-        async def finish():
+    async def test_model_failure_restart_and_retry(self):
+        seq = await self.ask()
+        await self.post("decide", id=self.key, seq=seq, decision="approved")
+        async def wait_for(predicate):
             async with asyncio.timeout(3):
                 while True:
-                    latest = await self.table(self.key)
-                    last = latest["turns"][-1]
-                    if last["error"] or last["investor"]:
-                        return last
+                    state = (await self.founder.get("/workspace/cohort-session", params={"id":self.key})).json()
+                    if predicate(state["questions"][-1]):
+                        return
                     await asyncio.sleep(.02)
-        with patch("clarifications.model_json", side_effect=[clarifications.ModelReplyError("timeout","模型请求超时"), {"message":"回访差距值得追问，之前的使用习惯呢？"}]):
+        with patch("desk_cohort.aggregate", wraps=desk_cohort.aggregate) as read, patch(
+            "clarifications.model_json", side_effect=[clarifications.ModelReplyError("timeout", "模型请求超时"),
+                                                     {"message":"核对完成。"}]):
             async with self.app.router.lifespan_context(self.app):
-                self.assertEqual((await finish())["error"], "模型请求超时")
+                await wait_for(lambda q: q["error"] == "模型请求超时")
             async with self.app.router.lifespan_context(self.app):
-                await self.post("retry", id=self.key, seq=before["turns"][0]["seq"])
-                self.assertIn("回访差距", (await finish())["investor"])
-        after = await self.table(self.key)
-        self.assertEqual(len(after["turns"]), 1)
-        self.assertEqual(after["summary"], before["summary"])
+                await self.post("retry", id=self.key, seq=seq)
+                await wait_for(lambda q: q["answer"] == "核对完成。")
+            read.assert_called_once()
+        self.assertEqual(len((await self.table(self.key))["questions"]), 1)
+
+    async def test_no_evidence_and_retry_assessment(self):
+        q = (await self.post("send", id=self.key, request_id=str(uuid4()), text="产品做什么？"))["questions"][0]
+        with patch("desk_cohort.aggregate") as read, patch("clarifications.model_json", side_effect=[
+            {"group":"unknown"}, {"group":"none", "message":"给家庭制作绘本。"}]):
+            desk_cohort.respond(self.data)
+            await self.post("retry", id=self.key, seq=q["seq"])
+            desk_cohort.respond(self.data)
+            read.assert_not_called()
+        self.assertEqual((await self.table(self.key))["questions"][0]["answer"], "给家庭制作绘本。")
+
+    async def test_existing_pending_and_shared_sessions_survive_restart(self):
+        pending, shared = str(uuid4()), str(uuid4())
+        with database(self.data) as db:
+            owner = db.execute("SELECT owner FROM desk_two_sessions WHERE id=?", (self.key,)).fetchone()[0]
+            db.execute("INSERT INTO desk_two_sessions(id,owner,sample) VALUES(?,?,0)", (pending,owner))
+            db.execute("INSERT INTO desk_two_sessions(id,owner,sample,decision,summary) VALUES(?,?,0,'approved','[]')",
+                       (shared,owner))
+            db.execute("INSERT INTO desk_two_turns(session,request_id,founder,investor) VALUES(?,'old','旧发言','旧回信')",
+                       (shared,))
+            desk_cohort.initialize(db)
+            desk_cohort.initialize(db)
+        state = (await self.table(pending))["questions"]
+        self.assertEqual(len(state), 1)
+        self.assertTrue(state[0]["opening"])
+        await self.post("decide", id=pending, seq=state[0]["seq"], decision="declined")
+        history = (await self.table(shared))["legacy"]
+        self.assertEqual(history["turns"][0]["investor"], "旧回信")
