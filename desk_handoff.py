@@ -309,33 +309,22 @@ def run_next(data):
         db.execute("UPDATE desk_one_sessions SET state='working',awaiting_seq=0,lease=?,activity=? WHERE id=?",
                    (lease, json.dumps(activity, ensure_ascii=False), key))
 
-    def ask(purpose, instructions, payload):
+    def record_call(call):
         nonlocal lease
+        calls.append(call)
+        with database(data) as db:
+            renewed = time.time() + 90
+            changed = db.execute("UPDATE desk_one_sessions SET activity=?,lease=? WHERE id=? AND lease=?",
+                                 (json.dumps(activity, ensure_ascii=False), renewed, key, lease))
+            if not changed.rowcount:
+                raise ValueError("本轮已由其他工作进程接手")
+            lease = renewed
+
+    def ask(purpose, instructions, payload):
         if purpose == "创业者答复":
             calls.append({"tool": "本桌资料", "label": "查阅获准原话", "detail": f"{len(payload['获准原话'])} 条"})
-        for attempt in range(2):
-            call = {"tool": "DeepSeek", "label": MODEL_ACTIONS[purpose]}
-            if attempt:
-                call["detail"] = "自动重试"
-            calls.append(call)
-            with database(data) as db:
-                renewed = time.time() + 90
-                changed = db.execute("UPDATE desk_one_sessions SET activity=?,lease=? WHERE id=? AND lease=?",
-                                     (json.dumps(activity, ensure_ascii=False), renewed, key, lease))
-                if not changed.rowcount:
-                    raise ValueError("本轮已由其他工作进程接手")
-                lease = renewed
-            with model_usage.context(data, "第一桌" + purpose, daily_budget=None) as receipt:
-                try:
-                    return clarifications.model_json(instructions, payload, timeout=30, max_tokens=520, raise_on_error=True)
-                except clarifications.ModelReplyError as exc:
-                    call["error"] = str(exc)
-                    if attempt:
-                        raise clarifications.ModelReplyError(exc.kind, f"{MODEL_ACTIONS[purpose]}自动重试后仍未完成。{exc}") from exc
-                    if not exc.retryable:
-                        raise
-                finally:
-                    call.update(receipt)
+        return model_usage.run_step(data, "第一桌" + purpose, {"tool": "DeepSeek", "label": MODEL_ACTIONS[purpose]},
+            record_call, lambda: clarifications.model_json(instructions, payload, timeout=30, max_tokens=520, raise_on_error=True))
 
     error = ""
     try:

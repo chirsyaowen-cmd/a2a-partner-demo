@@ -482,6 +482,8 @@ def workspace(config, port):
                     try:
                         report = await asyncio.to_thread(project_research.run, config.data, project,
                                                          request_id, payload.get("body"), publish)
+                    except ValueError as exc:
+                        return JSONResponse({"error": str(exc), "calls": progress.get("calls", [])}, 400)
                     finally:
                         research_progress.pop(key, None)
                 return JSONResponse({"report": report})

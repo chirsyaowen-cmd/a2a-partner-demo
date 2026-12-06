@@ -37,7 +37,7 @@
 </template>
 <script src="../chat-motion.js"></script>
 <script src="../research-progress.js"></script>
-<script src="./desk-research.js?v=report-card"></script>
+<script src="./desk-research.js?v=group-search"></script>
 <script src="./desk-handoff.js"></script>
 <script src="./chat-sidebar.js"></script>
 <script>
@@ -141,7 +141,7 @@ const research=researchTable?new DeskResearch(researchRun):null;
 const title=research?'梅卡曼德机器人 × 投资人':'拾页工作室 × 栖木资本';
 const initial=research?{
  table:[{who:'founder',text:'这次聊仓储里的纸箱拆垛。可以从公开产品资料了解机器人怎样识别和抓取纸箱。'},
-        {who:'investor',text:'我来查还有哪些供应商做同一件事。点我的头像，在私聊里发“帮我查”。'}],
+        {who:'investor',text:'我来查还有哪些供应商做同一件事。发“帮我查”就能开始，点我的头像看报告。'}],
  private:documentPreview
   ? [{who:'investor',text:'我整理了一份试点验收清单。',documentPreview:true}]
   : [{who:'investor',text:'你正在看梅卡曼德机器人。发“帮我查”，我会查项目和竞品的公开资料。'}]
@@ -169,6 +169,7 @@ function save(next=data){
  try{localStorage.setItem(cacheKey,JSON.stringify(next));return true;}catch{return false;}
 }
 let room='table', waiting=desk!==1&&!research, panelTrigger=null, composing=false;
+let activeTableLookup=null;
 const quotes={table:null,private:null};
 const header=document.querySelector('.head');
 const log=el('log');
@@ -286,9 +287,61 @@ new ResizeObserver(([entry])=>{
 function updateComposer(){
  const blocked=room==='table'?waiting:Boolean(research && research.state!=='ready');
  el('draft').disabled=blocked;el('draft').placeholder=waiting&&room==='table'?'双方入席后即可发送':room==='table'?'发到本桌…':'私聊我的代理…';
- el('send').disabled=blocked||!el('draft').value.trim()||Boolean(handoff && (!handoff.room || handoff.sending));
+ el('send').disabled=blocked||!el('draft').value.trim()||Boolean(handoff && (!handoff.room || handoff.sending))
+   ||Boolean(research && room==='table' && wantsResearch(el('draft').value) && researchBusy());
  el('replying').hidden=!quotes[room]||blocked;el('reply-text').textContent=(quotes[room]||'').slice(0,70);
  fitDraft();
+}
+function wantsResearch(text){
+ return /^(?:(?:请|麻烦|可以)(?:你)?\s*)?(?:帮我[查搜]|查一下|查查|搜一下|搜搜)/u.test(text.trim());
+}
+function researchBusy(){
+ return activeTableLookup!==null || research.state==='sending' || research.state==='loading';
+}
+function tableLookupReply(message){
+ const lookup=message.lookup;
+ const running=lookup && activeTableLookup===lookup.id;
+ let text='这条消息还没开始查。';
+ if(lookup?.done)text='查好了，点我的头像查看这次的结果。';
+ else if(lookup?.error)text=lookup.error;
+ const calls=running ? research.calls : lookup?.calls;
+ const event=lookup && 'table-lookup:'+lookup.id;
+ const thoughts=(running || calls?.length) ? thoughtLog.panel(event,calls||[],running,
+   running?'正在查询公开资料':lookup?.error?'查询未完成':'') : null;
+ const content=lookup?.done ? replyOutput.text({seq:event,text},message===data.table.at(-1)) : null;
+ const row=bodyFor({who:'investor',text,content,thoughts,typing:running});
+ if(!running && !lookup?.done){
+  const retry=node('button','ref',lookup?'重试查询':'开始查询');
+  retry.disabled=researchBusy();
+  retry.onclick=()=>startTableLookup(message);
+  row.querySelector('.message-body').append(retry);
+ }
+ return row;
+}
+async function startTableLookup(message){
+ if(researchBusy())return;
+ const lookup=message.lookup ||= {id:crypto.randomUUID()};
+ activeTableLookup=lookup.id;
+ research.calls=[];
+ delete lookup.error;
+ save();draw();
+ try{
+  if(research.state!=='ready')await research.open();
+  if(research.state!=='ready')throw Error(research.error || '请打开投资人 Agent 的私聊连接工作台，再重试查询。');
+  if(!research.messages.some(turn=>turn.id===lookup.id)){
+   const sending=research.send(message.text,lookup.id,draw);
+   draw();
+   if(!await sending)throw Error(research.error || '查询未完成，请重试。');
+  }
+  lookup.calls=research.messages.find(turn=>turn.id===lookup.id)?.report.calls;
+  lookup.done=true;
+ }catch(error){
+  lookup.error=error.message;
+  lookup.calls=research.calls;
+ }finally{
+  activeTableLookup=null;
+  save();draw();
+ }
 }
 function draw(newMessage=null){
  if(handoff){drawHandoff();return;}
@@ -311,13 +364,28 @@ function draw(newMessage=null){
    if(msg===newMessage)line.classList.add('just-posted');
    if(msg===lastOwn)line.querySelector('.author').append(node('span','save-mark','✓ 已存本机'));
    messages.append(line);
+   if(research && room==='table' && msg.who==='self' && (msg.lookup || wantsResearch(msg.text))){
+    messages.append(tableLookupReply(msg));
+   }
   }
+  if(research && room==='table')replyOutput.seenSnapshot=true;
   if(privateResearch){
    if(research.state==='ready')replyOutput.seenSnapshot=true;
    if(research.pending){
     const calls=research.calls.length?research.calls:[{kind:'request',label:'项目与竞品研究'}];
-    const thoughts=thoughtLog.panel(data.request.id,calls,true,'正在查询公开资料');
-    messages.append(bodyFor({who:'self',text:research.pending}),bodyFor({who:'investor',typing:true,thoughts}));
+    const thoughts=thoughtLog.panel(research.pending.id,calls,true,'正在查询公开资料');
+    messages.append(bodyFor({who:'self',text:research.pending.text}),bodyFor({who:'investor',typing:true,thoughts}));
+   }
+   if(research.failed && research.calls.length){
+    const thoughts=thoughtLog.panel(research.failed.id,research.calls,false,'查询未完成');
+    const failed=bodyFor({who:'investor',typing:true,thoughts});
+    const original=data.table.find(message=>message.lookup?.id===research.failed.id);
+    if(original){
+     const retry=node('button','ref','重试查询');
+     retry.onclick=()=>startTableLookup(original);
+     failed.querySelector('.message-body').append(retry);
+    }
+    messages.append(failed);
    }
    if(research.state==='loading')messages.append(node('li','notice','正在打开项目私聊…'));
    if(['offline','error','role'].includes(research.state)){
@@ -451,8 +519,15 @@ async function openResearch(switchRole=false){
  }
  if(room==='private'){
   draftBox.value=data.drafts.private||'';draw();
-  if(research.state==='ready')draftBox.focus();
+  if(research.state==='ready'){
+   draftBox.focus();
+   resumeTableLookup();
+  }
  }
+}
+function resumeTableLookup(){
+ const unfinished=data.table.find(message=>message.lookup && !message.lookup.done && !message.lookup.error);
+ if(unfinished)startTableLookup(unfinished);
 }
 function switchRoom(target){
  if(handoff && target!==(handoff.id?'table':'private')){handoff.navigate(target);return;}
@@ -461,7 +536,7 @@ function switchRoom(target){
  el('draft').value=data.drafts[room]||'';draw();
  if(research){
   history.replaceState(null,'',location.pathname+location.search+(room==='private'?'#private':''));
-  if(room==='private' && research.state!=='sending')openResearch();
+  if(room==='private' && !researchBusy())openResearch();
  }
 }
 async function post(){
@@ -492,6 +567,8 @@ async function post(){
  }
  const time=new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
  const message={who:'self',text,time,quote:quotes[room]};
+ const tableSearch=research && room==='table' && wantsResearch(text);
+ if(tableSearch && researchBusy())return;
  const thread=[...data[room],message];
  if(room==='private'&&!waiting&&/竞品|帮我查|查一下|可以查|好[，,。！!]?$/u.test(text)){
   thread.push({who:'investor',text:'模拟检索结果：绘本屋也支持编辑角色和情节。下次可以问，试过两款产品的家庭为什么回到拾页。',source:'rival',time});
@@ -502,7 +579,9 @@ async function post(){
   el('send-error').hidden=false;draftBox.focus();return;
  }
  data=next;el('send-error').hidden=true;quotes[room]=null;draftBox.value='';
- draw(message);draftBox.focus();
+ if(tableSearch)await startTableLookup(message);
+ else draw(message);
+ draftBox.focus();
 }
 el('composer').onsubmit=e=>{e.preventDefault();post()};
 el('draft').oninput=()=>{data.drafts[room]=el('draft').value;save();updateComposer()};
@@ -535,6 +614,7 @@ if(handoff){
  document.addEventListener('visibilitychange',()=>{if(!document.hidden){draw();handoff.load();}});
 }
 switchRoom(handoff?!handoff.id?'private':'table':research && location.hash==='#private'?'private':'table');
+if(research && room==='table')resumeTableLookup();
 if(handoff)handoff.load();
 }
 </script></body></html>

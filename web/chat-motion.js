@@ -132,7 +132,7 @@ class ChatThoughtLog {
           target.textContent = call.label.replace(/^(读取|查阅)/u, "");
         } else {
           const verb = {search:"搜索", verify:"核对", request:"请求", receipt:"送达"}[kind] || "执行";
-          action.textContent = (active ? "正在" : "已") + verb;
+          action.textContent = call.error ? verb + "失败" : (active ? "正在" : "已") + verb;
           target.textContent = call.label;
         }
         if (call.detail) target.textContent += " · " + call.detail;
