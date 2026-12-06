@@ -6,7 +6,7 @@
 <div class="app" id="app"><div class="nav-dock" id="nav-dock">
 <button type="button" class="nav-handle" id="nav-handle" aria-label="打开会话列表" aria-controls="sidebar" aria-expanded="false"><span aria-hidden="true">›</span></button>
 <aside class="sidebar" id="sidebar" inert><header class="list-head"><h2>消息</h2></header><nav class="rooms" aria-label="会话列表">
-<button class="room" data-room="table" aria-current="true"><span class="pair" aria-hidden="true"><i class="avatar"></i><i class="avatar investor"></i></span><span class="room-info"><strong>拾页工作室 × 栖木资本</strong><small id="table-preview">洽谈 01</small></span></button>
+<button class="room" data-room="table" aria-current="true"><span class="pair" aria-hidden="true"><i class="avatar"></i><i class="avatar investor"></i></span><span class="room-info"><strong>拾页工作室 × 栖木资本</strong><small id="table-preview">洽谈 01</small></span><span class="room-unread" id="table-unread" hidden>0</span></button>
 <button class="room" data-room="private" aria-current="false"><span class="single"><i class="avatar investor"></i></span><span class="room-info"><strong>我的代理</strong><small id="private-preview">仅自己可见</small></span><span class="room-unread" id="private-unread" aria-label="1 条未读" hidden>1</span></button>
 </nav><footer>林间路演 · 本机交互样稿</footer></aside></div><button id="shade" class="shade" aria-label="收起会话列表"></button>
 <main class="chat"><header class="head"><button class="tool mobile-nav" id="list-button" aria-label="打开会话列表" aria-controls="sidebar" aria-expanded="false">☰</button><span id="head-face" class="pair" aria-hidden="true"><i class="avatar"></i><i class="avatar investor"></i></span><div class="room-heading"><h1 id="heading">拾页工作室 × 栖木资本</h1><p id="subtitle">洽谈 01 · 双方代理与你</p></div><div class="end"><a class="venue-home" id="venue-home" href="./index.html#chat-preview" aria-label="返回会场"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 5 6-2 6 3 6-2v15l-6 2-6-3-6 2zM9 3v15m6-12v15"/></svg><span>会场</span></a><button class="tool" id="more" aria-label="更多会话操作" aria-expanded="false">•••</button></div>
@@ -138,6 +138,7 @@ if(desk===2 && !params.has('room')){
 const handoff=desk===1 && params.get('mode')==='handoff' ? new DeskHandoff(params.get('session'),params.get('run'),()=>draw()) : null;
 const researchRun=params.get('run');
 const research=researchTable?new DeskResearch(researchRun):null;
+const lookupDelivered='查好了，结果已发到「我的代理」。';
 const title=research?'梅卡曼德机器人 × 投资人':'拾页工作室 × 栖木资本';
 const initial=research?{
  table:[{who:'founder',text:'这次聊仓储里的纸箱拆垛。可以从公开产品资料了解机器人怎样识别和抓取纸箱。'},
@@ -298,11 +299,27 @@ function wantsResearch(text){
 function researchBusy(){
  return activeTableLookup!==null || research.state==='sending' || research.state==='loading';
 }
+function updateResearchNotices(){
+ if(!['ready','sending'].includes(research.state))return;
+ const latest=research.messages.at(-1);
+ if(latest){
+  el('private-preview').textContent=latest.report.project || latest.report.competitor
+   ? research.name+'研究报告' : latest.report.note || '已收到查询结果';
+ }
+ const privateIds=research.messages.map(turn=>turn.id);
+ const tableIds=data.table.filter(message=>message.lookup?.done).map(message=>message.lookup.id);
+ if(data.table.at(-1)?.lookup?.done)el('table-preview').textContent=lookupDelivered;
+ const privateUnread=research.unreadReplies('private',privateIds,room==='private');
+ const tableUnread=research.unreadReplies('table',tableIds,room==='table');
+ const privateNotice=setRoomUnread('private',privateUnread.length,privateUnread.at(-1));
+ const tableNotice=setRoomUnread('table',tableUnread.length,tableUnread.at(-1));
+ announceRoomNotice(privateNotice || tableNotice);
+}
 function tableLookupReply(message){
  const lookup=message.lookup;
  const running=lookup && activeTableLookup===lookup.id;
  let text='这条消息还没开始查。';
- if(lookup?.done)text='查好了，点我的头像查看这次的结果。';
+ if(lookup?.done)text=lookupDelivered;
  else if(lookup?.error)text=lookup.error;
  const calls=running ? research.calls : lookup?.calls;
  const event=lookup && 'table-lookup:'+lookup.id;
@@ -413,12 +430,12 @@ function draw(newMessage=null){
     target==='table'?(research?tableLabel+' · 项目研究':'洽谈 01 · 值得继续聊'):'仅自己可见';
  }
  if(research){
+  updateResearchNotices();
   el('send-error').textContent=research.error;
   el('send-error').hidden=room!=='private'||!research.error;
  }
  updateComposer();revealHeader();log.scrollTop=log.scrollHeight;lastScrollTop=log.scrollTop;
 }
-let announcedPrivateNotice=false;
 let visiblePrivateNotice=null;
 if(handoff)replyOutput.onComplete=()=>{
  drawHandoff();
@@ -451,12 +468,7 @@ function drawHandoff(){
  const unread=Boolean(child && notice?.unread);
  el('private-preview').textContent=notice?(notice.preview||statusText):'仅自己可见';
  el('private-preview').classList.toggle('agent-operation',notice?.state==='thinking');
- el('private-unread').hidden=!unread;
- if(unread && !announcedPrivateNotice && !document.hidden){
-  setNav(true);
-  notificationNavOpen=true;
-  announcedPrivateNotice=true;
- }else if(!unread)announcedPrivateNotice=false;
+ announceRoomNotice(setRoomUnread('private',Number(unread)));
  for(const turn of turns){
   const review=turn.event==='meeting-review';
   const thinking=review && !turn.text && notice?.state==='thinking';
@@ -517,13 +529,10 @@ async function openResearch(switchRole=false){
   if(data.drafts.private===data.request.text)data.drafts.private='';
   delete data.request;save();
  }
- if(room==='private'){
-  draftBox.value=data.drafts.private||'';draw();
-  if(research.state==='ready'){
-   draftBox.focus();
-   resumeTableLookup();
-  }
- }
+ if(room==='private')draftBox.value=data.drafts.private||'';
+ draw();
+ if(room==='private' && research.state==='ready')draftBox.focus();
+ if(research.state==='ready')resumeTableLookup();
 }
 function resumeTableLookup(){
  const unfinished=data.table.find(message=>message.lookup && !message.lookup.done && !message.lookup.error);
@@ -562,7 +571,9 @@ async function post(){
   save();
   const sending=research.send(text,data.request.id,()=>{if(room==='private')draw();});draw();
   if(await sending){data.drafts.private='';delete data.request;save();}
-  if(room==='private'){draftBox.value=data.drafts.private||'';draw();if(research.state==='ready')draftBox.focus();}
+  if(room==='private')draftBox.value=data.drafts.private||'';
+  draw();
+  if(room==='private' && research.state==='ready')draftBox.focus();
   return;
  }
  const time=new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
@@ -598,6 +609,10 @@ el('scenario').hidden=desk!==1||Boolean(handoff);
 el('scenario').onclick=()=>{waiting=!waiting;el('scenario').textContent=waiting?'预览已入席':'预览待入席';switchRoom('table')};
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeMenu();closePanel(true)}});
 if(research){
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)updateResearchNotices();});
+ window.addEventListener('storage',event=>{
+  if(event.key?.startsWith(research.project+':read:'))updateResearchNotices();
+ });
  el('more').hidden=true;
  if(location.pathname.startsWith('/assets/venue/'))el('venue-home').href='/';
  document.querySelector('.sidebar footer').textContent='洽谈 03 · 梅卡曼德项目研究';
@@ -614,7 +629,7 @@ if(handoff){
  document.addEventListener('visibilitychange',()=>{if(!document.hidden){draw();handoff.load();}});
 }
 switchRoom(handoff?!handoff.id?'private':'table':research && location.hash==='#private'?'private':'table');
-if(research && room==='table')resumeTableLookup();
+if(research && room==='table')openResearch();
 if(handoff)handoff.load();
 }
 </script></body></html>
