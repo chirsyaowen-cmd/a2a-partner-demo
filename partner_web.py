@@ -39,6 +39,7 @@ import knowledge
 import model_usage
 import venue
 import desk_handoff
+import desk_cohort
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from starlette.routing import Route
@@ -101,6 +102,7 @@ def workspace(config, port):
     with closing(sqlite3.connect(profile)) as db, db:
         project_research.initialize(db)
         desk_handoff.initialize(db)
+        desk_cohort.initialize(db)
         db.execute("""CREATE TABLE IF NOT EXISTS investor_memory (
             id INTEGER PRIMARY KEY CHECK (id = 1), preference TEXT NOT NULL
         )""")
@@ -148,6 +150,7 @@ def workspace(config, port):
     research_locks = WeakValueDictionary()
     research_progress = {}
     desk_wake = asyncio.Event()
+    cohort_wake = asyncio.Event()
     original_lifespan = app.router.lifespan_context
 
     @asynccontextmanager
@@ -155,11 +158,15 @@ def workspace(config, port):
         async with original_lifespan(application):
             worker = asyncio.create_task(service.run())
             desk_worker = asyncio.create_task(desk_handoff.work(config.data, desk_wake))
+            cohort_worker = asyncio.create_task(desk_cohort.work(config.data, cohort_wake))
             try:
                 yield
             finally:
                 worker.cancel()
                 desk_worker.cancel()
+                cohort_worker.cancel()
+                with suppress(asyncio.CancelledError):
+                    await cohort_worker
                 with suppress(asyncio.CancelledError):
                     await desk_worker
                 with suppress(asyncio.CancelledError):
@@ -201,6 +208,20 @@ def workspace(config, port):
     async def start_first_desk(request):
         return RedirectResponse(f"/assets/venue/chat.html?desk=1&mode=handoff&run={uuid4()}",
                                 headers={"Cache-Control": "no-store"})
+
+    async def second_desk(request):
+        target = request.url.replace(path="/assets/venue/desk-two.html")
+        return RedirectResponse(str(target), headers={"Cache-Control": "no-store"})
+
+    async def cohort_session(request):
+        owner = desk_cohort.owner_key(request.cookies.get("desk_two_owner"))
+        try:
+            with discovery_store.database(config.data) as db:
+                db.execute("BEGIN")
+                result = desk_cohort.snapshot(db, request.query_params.get("id"), owner)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, 404)
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     async def workbench_page(request):
         if (request.query_params.get("research") == project_research.DEMO_CONTEXT or
@@ -394,6 +415,19 @@ def workspace(config, port):
             payload = await request.json()
             if not isinstance(payload, dict):
                 raise ValueError("请求格式有误。")
+            if op in ("cohort-open", "cohort-decide", "cohort-retry", "cohort-send", "cohort-next"):
+                cookie = request.cookies.get("desk_two_owner")
+                new_owner = op == "cohort-open" and not cookie
+                if new_owner:
+                    cookie = secrets.token_urlsafe(32)
+                result = await asyncio.to_thread(desk_cohort.action, config.data, op, payload, desk_cohort.owner_key(cookie))
+                if op in ("cohort-decide", "cohort-send", "cohort-retry"):
+                    cohort_wake.set()
+                response = JSONResponse(result, headers={"Cache-Control": "no-store"})
+                if new_owner:
+                    response.set_cookie("desk_two_owner", cookie, httponly=True, samesite="strict",
+                                        secure=request.url.scheme == "https", path="/workspace", max_age=31536000)
+                return response
             if op in ("desk-open", "desk-handoff", "desk-send", "desk-retry", "desk-read", "desk-observe"):
                 if op == "desk-open":
                     result = await asyncio.to_thread(desk_handoff.open_room, config.data,
@@ -733,6 +767,7 @@ def workspace(config, port):
     app.add_middleware(BaseHTTPMiddleware, dispatch=check_access)
     app.routes.extend([Route("/", home), Route("/workbench", workbench_page),
                        Route("/venue/desk-1", start_first_desk),
+                       Route("/venue/desk-2", second_desk), Route("/workspace/cohort-session", cohort_session),
                        Route("/workspace", snapshot), Route("/workspace/venue", venue_snapshot),
                        Route("/workspace/research-progress", research_status),
                        Route("/workspace/desk-session", desk_session),

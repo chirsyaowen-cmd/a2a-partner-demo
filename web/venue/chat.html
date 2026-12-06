@@ -128,7 +128,9 @@ const live=params.get('mode')==='live' && !researchTable;
 document.title=tableLabel+' · 林间路演';
 const replyOutput=new ChatReplyOutput(el("log"));
 const thoughtLog=new ChatThoughtLog();
-if(live){
+if(desk===2 && !params.has('room')){
+  location.replace(location.protocol==='file:'?'./desk-two.html':'/venue/desk-2'+location.hash);
+}else if(live){
   el('venue-home').href='/';
   const example=el('empty').querySelector('a');
   example.href='./chat.html?mode=demo&desk=1';
@@ -151,7 +153,7 @@ if(live){
         const res=await fetch('/workspace/venue',{cache:'no-store'});
         if(!res.ok)throw new Error();
         const {rooms,first_desk}=await res.json();
-        const liveDesks=first_desk?[2,4]:[1,2,4];
+        const liveDesks=first_desk?[4]:[1,4];
         const seatRoom=rooms[liveDesks.indexOf(desk)];
         if(!roomId && params.has('state') && seatRoom){
           const next=new URL(location.href);
