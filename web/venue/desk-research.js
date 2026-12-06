@@ -6,7 +6,8 @@ class DeskResearch {
     this.messages = [];
     this.state = "idle";
     this.error = "";
-    this.pending = "";
+    this.pending = null;
+    this.failed = null;
     this.calls = [];
   }
 
@@ -17,6 +18,7 @@ class DeskResearch {
     });
     const result = await response.json();
     if (!response.ok) {
+      if (Array.isArray(result.calls)) this.calls = result.calls;
       if (response.status === 403) {
         this.messages = [];
         this.state = "role";
@@ -29,6 +31,7 @@ class DeskResearch {
   async open(switchRole = false) {
     if (this.state === "sending" || this.state === "loading") return;
     this.error = "";
+    this.failed = null;
     this.state = "loading";
     this.messages = [];
     if (location.protocol === "file:" || !location.pathname.startsWith("/assets/venue/")) {
@@ -51,7 +54,8 @@ class DeskResearch {
   async send(text, id, render) {
     if (this.state !== "ready") return false;
     this.state = "sending";
-    this.pending = text;
+    this.pending = {id, text};
+    this.failed = null;
     this.calls = [];
     this.error = "";
     const stop = observeResearch(this.project, id, calls => {
@@ -64,10 +68,11 @@ class DeskResearch {
       return true;
     } catch (error) {
       this.error = error.message || "暂时无法完成搜索，原消息可以重试。";
+      this.failed = {id, text};
       return false;
     } finally {
       stop();
-      this.pending = "";
+      this.pending = null;
       if (this.state === "sending") this.state = "ready";
     }
   }

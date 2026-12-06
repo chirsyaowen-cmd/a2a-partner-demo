@@ -75,7 +75,7 @@ class ResearchTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse({first, second} & {r["id"] for r in workbench["research_threads"]})
 
     async def test_chat_page_and_report_script_revalidate_cached_versions(self):
-        for path in ("/assets/venue/chat.html", "/assets/venue/desk-research.js?v=report-card"):
+        for path in ("/assets/venue/chat.html", "/assets/venue/desk-research.js?v=group-search"):
             response = await self.client.get(path)
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.headers["cache-control"], "no-cache")
@@ -134,6 +134,25 @@ class ResearchTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["name"], "真实品牌")
         forged = await self.client.post("/workspace/research-open", json={"context":"card/missing","public_name":"伪造"})
         self.assertEqual(forged.status_code, 400)
+
+    async def test_failed_model_step_retries_without_repeating_the_search(self):
+        room = await self.post("research-open", context=research.DEMO_CONTEXT)
+        payload = dict(project=room["project"], id=str(uuid4()), body="帮我查")
+        error = research.qa.ModelReplyError("api_error", "连接中断", retryable=True)
+        with patch("public_search.search_public_web", return_value=[self.project]) as search, patch(
+                "clarifications.model_json", side_effect=[error, error]) as model:
+            failed = await self.client.post("/workspace/research", json=payload)
+            self.assertEqual(failed.status_code, 400)
+            self.assertEqual(search.call_count, 1)
+            self.assertEqual(model.call_count, 2)
+            calls = failed.json()["calls"]
+            self.assertEqual([c["kind"] for c in calls], ["search", "model", "model"])
+            self.assertEqual(calls[-1]["detail"], "自动重试")
+            self.assertIn("连接中断", calls[-1]["error"])
+        with patch("public_search.search_public_web", return_value=[]):
+            result = await self.post("research", **payload)
+            self.assertEqual(await self.post("research", **payload), result)
+        self.assertEqual(len((await self.post("research-open", context=room["project"]))["messages"]), 1)
 
     async def test_no_evidence_or_invented_citation_never_yields_a_question(self):
         with patch("public_search.search_public_web", return_value=[]):

@@ -3,7 +3,7 @@ import contextvars
 import json
 import sqlite3
 import time
-from contextlib import contextmanager, closing
+from contextlib import contextmanager, closing, nullcontext
 from datetime import datetime
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -92,6 +92,27 @@ def complete(client, **kwargs):
                    (incoming + outgoing if known else reserved, incoming if known else None,
                     outgoing if known else None, 'complete' if known else 'unknown', key))
     return response
+
+
+def run_step(data, purpose, fields, record, operation):
+    """发布真实的工具调用，保留每次回执，仅对可重试的连接错误再尝试一次。"""
+    from clarifications import ModelReplyError
+    for attempt in range(2):
+        call = dict(fields)
+        if attempt:
+            call["detail"] = "自动重试"
+        record(call)
+        with (context(data, purpose, daily_budget=None) if data is not None else nullcontext({})) as receipt:
+            try:
+                return operation()
+            except ModelReplyError as exc:
+                call["error"] = str(exc)
+                if attempt:
+                    raise ModelReplyError(exc.kind, f"{call['label']}自动重试后仍未完成。{exc}") from exc
+                if not exc.retryable:
+                    raise
+            finally:
+                call.update(receipt)
 
 
 def ask(data, purpose, instructions, payload, *, max_tokens=450, timeout=7, daily_budget=20000):
