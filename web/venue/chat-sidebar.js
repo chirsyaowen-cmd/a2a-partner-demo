@@ -4,6 +4,22 @@ const desktopHover=matchMedia('(min-width:761px) and (any-hover:hover)');
 const dock=el('nav-dock');
 let hideNavTimer;
 let notificationNavOpen=false;
+let announcedRoomNotice='';
+function setRoomUnread(view,count,latest=''){
+ const badge=el(view+'-unread');
+ badge.hidden=!count;
+ badge.textContent=count;
+ badge.setAttribute('aria-label',count+' 条未读');
+ return count ? view+':'+latest : '';
+}
+function announceRoomNotice(key){
+ if(document.hidden)return;
+ if(key && key!==announcedRoomNotice){
+  setNav(true);
+  notificationNavOpen=true;
+ }
+ announcedRoomNotice=key;
+}
 function setNav(open, returnFocus=false){
  clearTimeout(hideNavTimer);
  if(!open)notificationNavOpen=false;

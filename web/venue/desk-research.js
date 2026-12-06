@@ -9,6 +9,23 @@ class DeskResearch {
     this.pending = null;
     this.failed = null;
     this.calls = [];
+    this.readReceipts = new Set();
+  }
+
+  unreadReplies(view, ids, viewing) {
+    const unread = [];
+    for (const id of ids) {
+      const key = this.project + ":read:" + view + ":" + id;
+      if (this.readReceipts.has(key)) continue;
+      try {
+        if (localStorage.getItem(key)) { this.readReceipts.add(key); continue; }
+      } catch {}
+      if (viewing && !document.hidden) {
+        this.readReceipts.add(key);
+        try { localStorage.setItem(key, "1"); } catch {}
+      } else unread.push(id);
+    }
+    return unread;
   }
 
   async request(action, body) {

@@ -19,7 +19,7 @@ const privateRoom = () => room?.is_owner && location.hash === '#private';
 const sharedFile = '家庭第 30 天回访对照表';
 const names = {founder:'拾页 · 创业者 Agent', investor:'栖木 · 投资人 Agent', self:'栖木 · 投资人', owner:'拾页 · 创始人'};
 const groups = {both:'首次改写故事、只看成品', edited:'首次改写故事', finished:'只看成品'};
-let announced = '', lastView = '';
+let lastView = '';
 
 function message(role, content) {
   const row = element('li', '', role === 'self' ? 'line self' : 'line');
@@ -150,11 +150,7 @@ function unread(view, events, current) {
     localStorage.setItem(key, String(seen));
   }
   const count = events.filter(q => q.seq > seen).length;
-  const badge = el(view + '-unread');
-  badge.hidden = !count;
-  badge.textContent = count;
-  badge.setAttribute('aria-label', count + ' 条未读');
-  return count ? key + ':' + latest : '';
+  return setRoomUnread(view, count, key + ':' + latest);
 }
 
 function draw() {
@@ -177,12 +173,7 @@ function draw() {
   if (room.is_owner) {
     const privateAlert = unread('private', room.questions.filter(q => q.group), privateView);
     const groupAlert = unread('table', room.questions.filter(complete), !privateView);
-    const alert = privateAlert || groupAlert;
-    if (alert && announced !== alert && !document.hidden) {
-      setNav(true);
-      notificationNavOpen = true;
-    }
-    if (!document.hidden) announced = alert;
+    announceRoomNotice(privateAlert || groupAlert);
   }
   el('messages').replaceChildren(...(privateView ? privateLines() : tableLines()));
   el('next').hidden = !room.is_owner || (!last && !room.legacy) || (last && !complete(last));
