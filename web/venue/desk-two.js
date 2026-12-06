@@ -22,7 +22,7 @@ function statsMessage(groups) {
   row.append(element('span', '拾页 · 创业者 Agent', 'author'));
   const card = element('div', '', 'summary');
   const table = document.createElement('table');
-  table.createCaption().textContent = '第 30 天回访 · 匿名统计';
+  table.createCaption().textContent = byId('shared-file-title').textContent;
   const header = table.createTHead().insertRow();
   for (const label of ['首次使用', '家庭数', '回访数', '回访率']) header.append(element('th', label));
   const body = table.createTBody();
