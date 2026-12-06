@@ -37,6 +37,9 @@ def resolve(db, context):
     kind, _, key = context.partition("/")
     if context == DEMO_CONTEXT:
         return context, DEMO_NAME, DEMO_FOCUS
+    if context.startswith(DEMO_CONTEXT + "/"):
+        run = UUID(context.removeprefix(DEMO_CONTEXT + "/"))
+        return f"{DEMO_CONTEXT}/{run}", DEMO_NAME, DEMO_FOCUS
     if kind == "inbox":
         row = db.execute("""SELECT p.project_id,p.name FROM incoming.tasks t
             LEFT JOIN incoming.invitation_projects i ON i.task=t.id
@@ -86,9 +89,10 @@ def chat_message(row):
 
 
 def threads(db):
+    venue_runs = (DEMO_CONTEXT + "/*",)
     rooms = {r["id"]: dict(id=r["id"], name=r["name"], messages=[])
-             for r in db.execute("SELECT id,name FROM research_projects ORDER BY rowid DESC")}
-    for r in db.execute("SELECT * FROM research_reports ORDER BY rowid"):
+             for r in db.execute("SELECT id,name FROM research_projects WHERE id NOT GLOB ? ORDER BY rowid DESC", venue_runs)}
+    for r in db.execute("SELECT * FROM research_reports WHERE project NOT GLOB ? ORDER BY rowid", venue_runs):
         rooms[r["project"]]["messages"].append(chat_message(r))
     return list(rooms.values())
 

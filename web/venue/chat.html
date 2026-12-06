@@ -136,7 +136,8 @@ if(desk===2 && !params.has('room')){
   }
 }else{
 const handoff=desk===1 && params.get('mode')==='handoff' ? new DeskHandoff(params.get('session'),params.get('run'),()=>draw()) : null;
-const research=researchTable?new DeskResearch():null;
+const researchRun=params.get('run');
+const research=researchTable?new DeskResearch(researchRun):null;
 const title=research?'梅卡曼德机器人 × 演示投资人':'拾页工作室 × 栖木资本';
 const initial=research?{
  table:[{who:'notice',text:'演示会谈 · 梅卡曼德机器人'},
@@ -160,7 +161,8 @@ const initial=research?{
 };
 const names=handoff?{founder:'创业者代理',investor:'我的投资人代理',self:'我'}:research?{founder:'项目代理（演示）',investor:'我的投资人 Agent',self:'我'}:
  {founder:'拾页 · 创业者代理',investor:'栖木 · 投资人代理',self:'我'};
-const cacheKey=handoff?'linjian-desk-one-'+(handoff.id||handoff.run||'private'):research?'linjian-chat-mech-mind-v1':'linjian-chat-prototype-v2'+(desk===1?'':'-desk-'+desk);
+const researchCache=researchRun?'linjian-desk-three-'+researchRun:'linjian-chat-mech-mind-v1';
+const cacheKey=handoff?'linjian-desk-one-'+(handoff.id||handoff.run||'private'):research?researchCache:'linjian-chat-prototype-v2'+(desk===1?'':'-desk-'+desk);
 const fresh=()=>({table:[],private:[],drafts:{table:'',private:''},accepted:false});
 let data=fresh();
 try { const saved=JSON.parse(localStorage.getItem(cacheKey)); if(saved&&Array.isArray(saved.table)&&Array.isArray(saved.private)&&saved.drafts) data=saved; } catch {}
@@ -294,9 +296,9 @@ function draw(newMessage=null){
  const blocked=room==='table'&&waiting;
  const messages=el('messages');messages.replaceChildren();el('empty').hidden=!blocked;
  if(!blocked){
-  messages.append(node('li','mark',research?(room==='table'?tableLabel:'梅卡曼德机器人 · 私聊'):'今天'));
-  const seed=(waiting&&room==='private')?[{who:'investor',text:'我在这里。你可以先留下希望我向对方了解的问题。'}]:initial[room];
   const privateResearch=research && room==='private';
+  if(!privateResearch)messages.append(node('li','mark',research?tableLabel:'今天'));
+  const seed=(waiting&&room==='private')?[{who:'investor',text:'我在这里。你可以先留下希望我向对方了解的问题。'}]:initial[room];
   const thread=privateResearch?research.messages.flatMap(turn=>{
    const time=new Date(turn.at).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
    const report=turn.report, ending=report.question||report.note;

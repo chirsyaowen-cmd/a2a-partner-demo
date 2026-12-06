@@ -6,7 +6,7 @@ import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 
@@ -45,14 +45,34 @@ class ResearchTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.headers["location"], "/assets/venue/chat.html?desk=3&mode=research#private")
         self.assertEqual((await self.client.get(response.headers["location"])).status_code, 200)
 
-    async def test_third_desk_opens_in_investor_workspace(self):
-        path = "/assets/venue/chat.html?desk=3&mode=research#private"
+    async def enter_third_desk(self, host=""):
         response = await self.client.get("/venue/desk-3")
-        self.assertEqual(response.headers.get("location"), path)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        url = httpx.URL(response.headers["location"])
+        self.assertEqual(url.host, host)
+        self.assertEqual(url.path, "/assets/venue/chat.html")
+        self.assertEqual(url.fragment, "private")
+        self.assertEqual((url.params["desk"], url.params["mode"]), ("3", "research"))
+        return f"{research.DEMO_CONTEXT}/{UUID(url.params['run'])}"
 
+    async def test_third_desk_opens_in_investor_workspace(self):
+        await self.enter_third_desk()
         await self.post("role", participant_role="founder")
-        response = await self.client.get("/venue/desk-3")
-        self.assertEqual(response.headers.get("location"), "https://lin.example" + path)
+        await self.enter_third_desk("lin.example")
+
+    async def test_venue_reentry_starts_fresh_and_reload_keeps_this_run(self):
+        first = await self.enter_third_desk()
+        session = await self.post("research-open", context=first)
+        with patch("public_search.search_public_web", return_value=[]):
+            await self.post("research", project=session["project"], id=str(uuid4()), body="本场的问题")
+        second = await self.enter_third_desk()
+        self.assertNotEqual(first, second)
+        self.assertEqual((await self.post("research-open", context=second))["messages"], [])
+        self.assertEqual((await self.post("research-open", context=research.DEMO_CONTEXT))["messages"], [])
+        history = await self.post("research-open", context=first)
+        self.assertEqual([m["text"] for m in history["messages"]], ["本场的问题"])
+        workbench = (await self.client.get("/workspace")).json()
+        self.assertFalse({first, second} & {r["id"] for r in workbench["research_threads"]})
 
     async def test_chat_page_and_report_script_revalidate_cached_versions(self):
         for path in ("/assets/venue/chat.html", "/assets/venue/desk-research.js?v=report-card"):

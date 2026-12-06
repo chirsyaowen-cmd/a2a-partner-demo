@@ -41,6 +41,7 @@ import venue
 import desk_handoff
 import desk_cohort
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.datastructures import URL
 from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from starlette.routing import Route
 from starlette.staticfiles import StaticFiles
@@ -229,7 +230,7 @@ def workspace(config, port):
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     async def open_research_desk(request):
-        destination = RESEARCH_DESK_CHAT
+        destination = str(URL(RESEARCH_DESK_CHAT).include_query_params(run=str(uuid4())))
         if config.investor_endpoints:
             with closing(sqlite3.connect(profile)) as db:
                 role = db.execute("SELECT participant_role FROM profile WHERE id=1").fetchone()

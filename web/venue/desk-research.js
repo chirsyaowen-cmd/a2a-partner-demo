@@ -1,7 +1,7 @@
 // 第三桌的私聊只从当前投资人实例读取和保存。
 class DeskResearch {
-  constructor() {
-    this.project = "demo/mech-mind";
+  constructor(run) {
+    this.project = run ? "demo/mech-mind/" + run : "demo/mech-mind";
     this.name = "";
     this.messages = [];
     this.state = "idle";
@@ -38,6 +38,7 @@ class DeskResearch {
     try {
       if (switchRole) await this.request("role", {participant_role:"investor"});
       const room = await this.request("research-open", {context:this.project});
+      this.project = room.project;
       this.name = room.name;
       this.messages = room.messages;
       this.state = "ready";
