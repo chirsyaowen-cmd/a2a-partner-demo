@@ -54,6 +54,15 @@ class ResearchTest(unittest.IsolatedAsyncioTestCase):
         response = await self.client.get("/venue/desk-3")
         self.assertEqual(response.headers.get("location"), "https://lin.example" + path)
 
+    async def test_chat_page_and_report_script_revalidate_cached_versions(self):
+        for path in ("/assets/venue/chat.html", "/assets/venue/desk-research.js?v=report-card"):
+            response = await self.client.get(path)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["cache-control"], "no-cache")
+            cached = await self.client.get(path, headers={"If-None-Match": response.headers["etag"]})
+            self.assertEqual(cached.status_code, 304)
+            self.assertEqual(cached.headers["cache-control"], "no-cache")
+
     async def test_private_report_uses_current_card_and_returns_grounded_question_once(self):
         with discovery_store.database(self.data) as db:
             for key in ("p1", "p2"):

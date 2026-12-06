@@ -199,6 +199,8 @@ def workspace(config, port):
                 response = await call_next(request)
             except model_usage.BudgetExceeded as exc:
                 return JSONResponse({"error": str(exc)}, 429)
+        if path.startswith("/assets/venue/") and path.endswith((".html", ".js", ".css")):
+            response.headers["Cache-Control"] = "no-cache"
         if request.method == "POST" and response.status_code < 400 and path != "/workspace/desk-observe":
             service.wake()
         return response
